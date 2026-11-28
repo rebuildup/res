@@ -1,0 +1,3 @@
+{"probe":"sqlite-txmode","key":"deferred_upgrade_while_writer_active","value":{"busy_timeout_ms":1500,"elapsed_ms":0.00656,"error":"primary=DatabaseBusy extended=5","result":{"Err":"database is locked"}}}
+{"probe":"sqlite-txmode","key":"begin_immediate_while_writer_active","value":{"busy_timeout_ms":1500,"elapsed_ms":1504.872998,"result":{"Err":"database is locked"}}}
+{"probe":"sqlite-txmode","key":"begin_immediate_after_writer_commit","value":{"elapsed_ms":0.108248,"result":{"Ok":"ok"}}}

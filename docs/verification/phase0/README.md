@@ -8,8 +8,8 @@ committed under this directory.
 ## Scope
 
 Derived from the implementation plan's Phase 0 and the third-party review's
-added failure modes (review document pending upload — failure-mode items are
-marked `pending-input` until then):
+added failure modes (canonical spec: `docs/requirements/spec.md`, review
+dispositions: `docs/requirements/review/`):
 
 | ID | Question | Status |
 | --- | --- | --- |
@@ -20,7 +20,7 @@ marked `pending-input` until then):
 | P0-05 | Existing agent runtimes' hook capabilities (Claude Code, Codex, OpenCode, Devin) | done — `P0-05-agent-hooks.md` |
 | P0-06 | Storage scanning cost/behavior on realistic trees | done — `P0-06-storage-scan.md` |
 | P0-07 | Cumulative execution cost of the intended collection loop | done — `P0-07-cumulative-cost.md` |
-| P0-08 | Review-added failure modes | pending-input |
+| P0-08 | Review-added failure modes | done — `P0-08-review-failure-modes.md` |
 
 Rules:
 

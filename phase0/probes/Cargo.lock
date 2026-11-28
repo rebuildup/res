@@ -204,6 +204,7 @@ dependencies = [
  "serde_json",
  "sysinfo",
  "walkdir",
+ "windows-sys",
 ]
 
 [[package]]

@@ -42,14 +42,26 @@ fn main() {
             PathBuf::from(args.get(1).expect("scan <path>")),
             args.get(2).and_then(|s| s.parse().ok()).unwrap_or(1),
         ),
-        Some("counter-cost") => counter_cost_probe(
-            args.get(1).and_then(|s| s.parse().ok()).unwrap_or(10),
+        Some("counter-cost") => {
+            counter_cost_probe(args.get(1).and_then(|s| s.parse().ok()).unwrap_or(10))
+        }
+        Some("sqlite-readonly") => {
+            sqlite_readonly_probe(PathBuf::from(args.get(1).expect("sqlite-readonly <dir>")))
+        }
+        Some("sqlite-txmode") => {
+            sqlite_txmode_probe(PathBuf::from(args.get(1).expect("sqlite-txmode <dir>")))
+        }
+        Some("interop-missing") => interop_missing_probe(
+            args.get(1)
+                .map(String::as_str)
+                .unwrap_or("res-nonexistent-p0.exe"),
         ),
-        Some("sysinfo") => sysinfo_probe(
-            args.get(1).and_then(|s| s.parse().ok()).unwrap_or(3),
-        ),
+        Some("console-window") => console_window_probe(),
+        Some("sysinfo") => sysinfo_probe(args.get(1).and_then(|s| s.parse().ok()).unwrap_or(3)),
         _ => {
-            eprintln!("usage: res-probes <sqlite <dir> | sqlite-writer <db> <iters> | scan <path> [iters] | counter-cost [iters] | sysinfo [samples]>");
+            eprintln!(
+                "usage: res-probes <sqlite <dir> | sqlite-writer <db> <iters> | scan <path> [iters] | counter-cost [iters] | sqlite-readonly <dir> | sqlite-txmode <dir> | interop-missing [exe] | console-window | sysinfo [samples]>"
+            );
             std::process::exit(2);
         }
     }
@@ -69,7 +81,11 @@ fn sqlite_probe(dir: PathBuf) {
     let journal: String = conn
         .query_row("PRAGMA journal_mode=WAL", [], |r| r.get(0))
         .unwrap();
-    emit("sqlite", "journal_mode_after_set", serde_json::json!(journal));
+    emit(
+        "sqlite",
+        "journal_mode_after_set",
+        serde_json::json!(journal),
+    );
     let sync: i64 = conn
         .query_row("PRAGMA synchronous", [], |r| r.get(0))
         .unwrap();
@@ -77,7 +93,11 @@ fn sqlite_probe(dir: PathBuf) {
     let wal_autocheckpoint: i64 = conn
         .query_row("PRAGMA wal_autocheckpoint", [], |r| r.get(0))
         .unwrap();
-    emit("sqlite", "wal_autocheckpoint_default", serde_json::json!(wal_autocheckpoint));
+    emit(
+        "sqlite",
+        "wal_autocheckpoint_default",
+        serde_json::json!(wal_autocheckpoint),
+    );
 
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS samples(ts INTEGER, host TEXT, metric TEXT, value REAL);
@@ -118,8 +138,7 @@ fn sqlite_probe(dir: PathBuf) {
     let mut read_ok = 0u32;
     let mut read_err = 0u32;
     for i in 0..500 {
-        let res = reader
-            .query_row("SELECT COUNT(*) FROM samples", [], |r| r.get::<_, i64>(0));
+        let res = reader.query_row("SELECT COUNT(*) FROM samples", [], |r| r.get::<_, i64>(0));
         match res {
             Ok(_) => read_ok += 1,
             Err(_) => read_err += 1,
@@ -151,7 +170,8 @@ fn sqlite_probe(dir: PathBuf) {
     // parent creates schema first so child only writes
     {
         let c = Connection::open(&child_db).unwrap();
-        c.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS k(v INTEGER);").unwrap();
+        c.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS k(v INTEGER);")
+            .unwrap();
     }
     let mut child = Command::new(&exe)
         .args(["sqlite-writer", child_db.to_str().unwrap(), "300"])
@@ -191,9 +211,7 @@ fn sqlite_probe(dir: PathBuf) {
     let _ = std::fs::remove_file(&full_db);
     let fconn = Connection::open(&full_db).unwrap();
     fconn.execute_batch("PRAGMA journal_mode=WAL;").unwrap();
-    fconn
-        .execute_batch("CREATE TABLE big(data BLOB);")
-        .unwrap();
+    fconn.execute_batch("CREATE TABLE big(data BLOB);").unwrap();
     // ~100 pages * 4KiB default; fill near the cap then probe failure shape.
     let page_count: i64 = fconn
         .query_row("PRAGMA page_count", [], |r| r.get(0))
@@ -201,9 +219,7 @@ fn sqlite_probe(dir: PathBuf) {
     let page_size: i64 = fconn
         .query_row("PRAGMA page_size", [], |r| r.get(0))
         .unwrap();
-    fconn
-        .execute_batch("PRAGMA max_page_count=200;")
-        .unwrap();
+    fconn.execute_batch("PRAGMA max_page_count=200;").unwrap();
     let blob = vec![0xABu8; 4000];
     let mut inserted = 0i64;
     let mut full_err: Option<String> = None;
@@ -412,4 +428,219 @@ fn sysinfo_probe(samples: u32) {
         );
         std::thread::sleep(Duration::from_millis(200));
     }
+}
+
+// ---------- P0-08 / R1: WAL read-only open modes after clean shutdown ----------
+
+fn sqlite_readonly_probe(dir: PathBuf) {
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = dir.join("readonly.db");
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(format!("{}{}", db.display(), suffix));
+    }
+
+    // Create a WAL database and close the last connection cleanly so that
+    // SQLite checkpoints and removes -wal/-shm (the review's failure scenario).
+    {
+        let conn = Connection::open(&db).unwrap();
+        conn.execute_batch(
+            "PRAGMA journal_mode=WAL; CREATE TABLE t(v INTEGER); INSERT INTO t VALUES (1);",
+        )
+        .unwrap();
+        let journal: String = conn
+            .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+            .unwrap();
+        emit(
+            "sqlite-readonly",
+            "journal_mode",
+            serde_json::json!(journal),
+        );
+    }
+    emit(
+        "sqlite-readonly",
+        "aux_files_after_clean_close",
+        serde_json::json!({
+            "wal_exists": dir.join("readonly.db-wal").exists(),
+            "shm_exists": dir.join("readonly.db-shm").exists(),
+        }),
+    );
+
+    // Attempt 1: SQLITE_OPEN_READ_ONLY (the naive "read-only query" mapping).
+    let ro = Connection::open_with_flags(&db, OpenFlags::SQLITE_OPEN_READ_ONLY);
+    match &ro {
+        Ok(c) => {
+            let q = c.query_row("SELECT COUNT(*) FROM t", [], |r| r.get::<_, i64>(0));
+            emit(
+                "sqlite-readonly",
+                "open_readonly_flag",
+                serde_json::json!({
+                    "open": "ok",
+                    "select": q.map_err(|e| e.to_string()),
+                }),
+            );
+        }
+        Err(e) => emit(
+            "sqlite-readonly",
+            "open_readonly_flag",
+            serde_json::json!({"open": "err", "error": e.to_string()}),
+        ),
+    }
+    drop(ro);
+
+    // Attempt 2: SQLITE_OPEN_READ_WRITE without CREATE + PRAGMA query_only=ON
+    // (the review's recommended contract for read-only queries).
+    let rw = Connection::open_with_flags(&db, OpenFlags::SQLITE_OPEN_READ_WRITE);
+    match &rw {
+        Ok(c) => {
+            c.execute_batch("PRAGMA query_only = ON;").unwrap();
+            let q = c.query_row("SELECT COUNT(*) FROM t", [], |r| r.get::<_, i64>(0));
+            let w = c.execute("INSERT INTO t VALUES (2)", []);
+            let qo: i64 = c.query_row("PRAGMA query_only", [], |r| r.get(0)).unwrap();
+            emit(
+                "sqlite-readonly",
+                "open_readwrite_no_create_query_only",
+                serde_json::json!({
+                    "open": "ok",
+                    "query_only_pragma": qo,
+                    "select": q.map_err(|e| e.to_string()),
+                    "insert_result": w.map_err(|e| e.to_string()),
+                }),
+            );
+        }
+        Err(e) => emit(
+            "sqlite-readonly",
+            "open_readwrite_no_create_query_only",
+            serde_json::json!({"open": "err", "error": e.to_string()}),
+        ),
+    }
+}
+
+// ---------- P0-08 / R2: BEGIN IMMEDIATE vs deferred upgrade under contention ----------
+
+fn sqlite_txmode_probe(dir: PathBuf) {
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = dir.join("txmode.db");
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(format!("{}{}", db.display(), suffix));
+    }
+    {
+        let c = Connection::open(&db).unwrap();
+        c.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE k(v INTEGER);")
+            .unwrap();
+    }
+
+    let holder = Connection::open(&db).unwrap();
+    holder.busy_timeout(Duration::from_secs(10)).unwrap();
+    // Hold a write transaction open.
+    holder.execute_batch("BEGIN IMMEDIATE").unwrap();
+    holder.execute("INSERT INTO k VALUES (1)", []).unwrap();
+
+    let deferred = Connection::open(&db).unwrap();
+    deferred.busy_timeout(Duration::from_millis(1500)).unwrap();
+
+    // Deferred tx: read first, then attempt write (upgrade) while holder writes.
+    deferred.execute_batch("BEGIN DEFERRED").unwrap();
+    let _ = deferred.query_row("SELECT COUNT(*) FROM k", [], |r| r.get::<_, i64>(0));
+    let t = Instant::now();
+    let upgrade = deferred.execute("INSERT INTO k VALUES (2)", []);
+    let upgrade_ms = t.elapsed().as_secs_f64() * 1000.0;
+    let upgrade_err = upgrade.as_ref().err().map(|e| match e {
+        rusqlite::Error::SqliteFailure(f, _) => {
+            format!("primary={:?} extended={}", f.code, f.extended_code)
+        }
+        other => other.to_string(),
+    });
+    emit(
+        "sqlite-txmode",
+        "deferred_upgrade_while_writer_active",
+        serde_json::json!({
+            "elapsed_ms": upgrade_ms,
+            "busy_timeout_ms": 1500,
+            "result": upgrade.map_err(|e| e.to_string()).map(|_| "ok"),
+            "error": upgrade_err,
+        }),
+    );
+    let _ = deferred.execute_batch("ROLLBACK");
+
+    // Immediate tx: BEGIN itself must wait for the writer (busy_timeout applies).
+    let immediate = Connection::open(&db).unwrap();
+    immediate.busy_timeout(Duration::from_millis(1500)).unwrap();
+    let t = Instant::now();
+    let begin = immediate.execute_batch("BEGIN IMMEDIATE");
+    let begin_ms = t.elapsed().as_secs_f64() * 1000.0;
+    emit(
+        "sqlite-txmode",
+        "begin_immediate_while_writer_active",
+        serde_json::json!({
+            "elapsed_ms": begin_ms,
+            "busy_timeout_ms": 1500,
+            "result": begin.map_err(|e| e.to_string()).map(|_| "ok"),
+        }),
+    );
+    let _ = immediate.execute_batch("ROLLBACK");
+
+    // Release the holder; immediate begin should now succeed promptly.
+    holder.execute_batch("COMMIT").unwrap();
+    let t = Instant::now();
+    let begin2 = immediate.execute_batch("BEGIN IMMEDIATE");
+    let _ = immediate.execute("INSERT INTO k VALUES (3)", []);
+    let _ = immediate.execute_batch("COMMIT");
+    emit(
+        "sqlite-txmode",
+        "begin_immediate_after_writer_commit",
+        serde_json::json!({
+            "elapsed_ms": t.elapsed().as_secs_f64() * 1000.0,
+            "result": begin2.map_err(|e| e.to_string()).map(|_| "ok"),
+        }),
+    );
+}
+
+// ---------- P0-08 / R5: WSL -> Windows exe failure modes ----------
+
+fn interop_missing_probe(exe: &str) {
+    // Missing binary: spawn must fail fast, not hang.
+    let t = Instant::now();
+    let missing = Command::new(exe).args(["status", "--json"]).output();
+    emit(
+        "interop-missing",
+        "nonexistent_exe",
+        serde_json::json!({
+            "exe": exe,
+            "elapsed_ms": t.elapsed().as_secs_f64() * 1000.0,
+            "spawn": missing.map(|o| serde_json::json!({"status": o.status.code(), "stdout": String::from_utf8_lossy(&o.stdout), "stderr": String::from_utf8_lossy(&o.stderr)})).map_err(|e| e.to_string()),
+        }),
+    );
+
+    // Present but failing binary: error propagation and exit code.
+    let t = Instant::now();
+    let failing = Command::new("cmd.exe").args(["/c", "exit", "3"]).output();
+    emit(
+        "interop-missing",
+        "failing_exe_exit_code",
+        serde_json::json!({
+            "exe": "cmd.exe",
+            "elapsed_ms": t.elapsed().as_secs_f64() * 1000.0,
+            "result": failing.map(|o| serde_json::json!({"status": o.status.code()})).map_err(|e| e.to_string()),
+        }),
+    );
+}
+
+// ---------- P0-08 / R8: console window allocation under schedulers ----------
+
+fn console_window_probe() {
+    use std::io::IsTerminal;
+    #[cfg(windows)]
+    let hwnd_is_null = unsafe { windows_sys::Win32::System::Console::GetConsoleWindow() }.is_null();
+    #[cfg(not(windows))]
+    let hwnd_is_null = true; // no Win32 console concept; treat as "no window"
+    emit(
+        "console-window",
+        "state",
+        serde_json::json!({
+            "platform": std::env::var("OS").unwrap_or_else(|_| "unknown".into()),
+            "stdout_is_terminal": std::io::stdout().is_terminal(),
+            "stderr_is_terminal": std::io::stderr().is_terminal(),
+            "console_window_absent": hwnd_is_null,
+        }),
+    );
 }

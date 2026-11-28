@@ -1,0 +1,4 @@
+{"probe":"sqlite-readonly","key":"journal_mode","value":"wal"}
+{"probe":"sqlite-readonly","key":"aux_files_after_clean_close","value":{"shm_exists":false,"wal_exists":false}}
+{"probe":"sqlite-readonly","key":"open_readonly_flag","value":{"open":"ok","select":{"Ok":1}}}
+{"probe":"sqlite-readonly","key":"open_readwrite_no_create_query_only","value":{"insert_result":{"Err":"attempt to write a readonly database"},"open":"ok","query_only_pragma":1,"select":{"Ok":1}}}

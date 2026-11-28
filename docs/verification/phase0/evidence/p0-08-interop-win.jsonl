@@ -1,0 +1,2 @@
+{"probe":"interop-missing","key":"nonexistent_exe","value":{"elapsed_ms":2.0404,"exe":"res-nonexistent-p0.exe","spawn":{"Err":"program not found"}}}
+{"probe":"interop-missing","key":"failing_exe_exit_code","value":{"elapsed_ms":18.9686,"exe":"cmd.exe","result":{"Ok":{"status":3}}}}
