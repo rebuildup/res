@@ -50,7 +50,7 @@ impl Failure {
     pub fn new(code: ExitCode, message: impl Into<String>) -> Self {
         Self {
             code,
-            message: message.into(),
+            message: sanitize_field(&message.into()),
         }
     }
 
@@ -95,7 +95,7 @@ impl EnvironmentInfo {
             device_id: identity.and_then(|i| i.device_id.clone()),
             environment_id: identity.and_then(|i| i.environment_id.clone()),
             host_environment_id: identity.and_then(|i| i.host_environment_id.clone()),
-            hostname: whoami::hostname().ok(),
+            hostname: whoami::hostname().ok().map(|h| sanitize_field(&h)),
             platform: platform_name(),
             architecture: std::env::consts::ARCH.to_string(),
         }
@@ -188,6 +188,19 @@ pub fn sanitize_field(input: &str) -> String {
     out
 }
 
+/// Recursively sanitize every string inside a JSON value so externally
+/// sourced text (paths, process names, SSH errors) cannot carry control
+/// characters or ANSI escapes into `--json` output consumed by agents
+/// (REQ-SEC-03).
+pub fn sanitize_json(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::String(s) => *s = sanitize_field(s),
+        serde_json::Value::Array(a) => a.iter_mut().for_each(sanitize_json),
+        serde_json::Value::Object(o) => o.values_mut().for_each(sanitize_json),
+        _ => {}
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -232,5 +245,19 @@ mod tests {
         assert_eq!(v["data"]["ok"], true);
         assert!(v["findings"].is_array());
         assert!(v["issues"].is_array());
+    }
+
+    #[test]
+    fn sanitize_json_recurses_into_nested_values() {
+        let mut v = serde_json::json!({
+            "path": "/a\u{1b}[31m/b",
+            "list": ["x\ny", {"k": "c\u{7}d"}],
+            "n": 3,
+        });
+        sanitize_json(&mut v);
+        assert_eq!(v["path"], "/a/b");
+        assert_eq!(v["list"][0], "x y");
+        assert_eq!(v["list"][1]["k"], "cd");
+        assert_eq!(v["n"], 3);
     }
 }

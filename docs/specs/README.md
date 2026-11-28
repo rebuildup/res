@@ -22,3 +22,4 @@ Contract files are created by the implementation Issues derived in Issue #3.
 | `inventory-collector.md` | Configured-root capacity scan, size measurement, deterministic classification, completeness contract | #12 |
 | `connectivity-collector.md` | Configured-host SSH probes, status classification, backoff, `res ssh` read path | #13 |
 | `wsl-interop.md` | Windows/WSL canonical separation, `res.exe` host reference, VHDX backing correlation, `HOST_CAPACITY_UNKNOWN` | #14 |
+| `context.md` | `res context` agent-facing summary: data vs. instructions, payload shape, sanitization | #15 |

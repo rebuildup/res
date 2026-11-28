@@ -66,22 +66,24 @@ Thresholds (config `thresholds.*`, REQ-DIA-04):
   fewer points → no finding. This is the R9 continuity condition; a
   regression test covers the gap case.
 
-## Not yet implemented (later Work Units)
+## Codes emitted outside `evaluate`
 
-`LARGE_BUILD_ARTIFACTS`, `LARGE_CACHE`, `INVENTORY_INCOMPLETE` are live
-(#12, `inventory-collector.md`); `SSH_UNREACHABLE`, `SSH_AUTH_FAILED` are
-live (#13, `connectivity-collector.md`); `HOST_CAPACITY_UNKNOWN` is
-emitted directly by `status`/`disk` on WSL (#14,
-`wsl-interop.md`), as is `PORT_IN_USE` via `res ports --port` (#11) —
-neither goes through `evaluate`. All `REQ-DIA-03` codes are now
-implemented; `diagnostics::CODES` lists what `evaluate` covers.
+`PORT_IN_USE` is emitted by `res ports --port <N>` only when a port was
+explicitly queried and is occupied (#11, `read-queries.md`);
+`HOST_CAPACITY_UNKNOWN` is emitted directly by `status`/`disk`/`context`
+on WSL (#14, `wsl-interop.md`). Neither goes through `evaluate`.
+`diagnostics::CODES` lists what `evaluate` covers; all `REQ-DIA-03`
+codes are implemented.
 
 ## Surfacing
 
-`res status` emits all findings; `disk` emits `DISK_*` plus the
-inventory codes (`LARGE_*`, `INVENTORY_INCOMPLETE`); `ssh` emits
-`SSH_*` plus staleness/collection codes; `status`/`disk` on WSL may add
-`HOST_CAPACITY_UNKNOWN`; `cpu`/`memory` emit their domain's subset plus
-staleness/collection codes.
+`res status` and `res context` emit all findings; `disk` emits `DISK_*`
+plus the inventory codes (`LARGE_*`, `INVENTORY_INCOMPLETE`); `ports`
+emits `PORT_IN_USE` plus staleness/collection codes; `ssh` emits
+`SSH_*` plus staleness/collection codes; `cpu`/`memory` emit their
+domain's subset plus staleness/collection codes; `status`/`disk`/
+`context` on WSL may add `HOST_CAPACITY_UNKNOWN`.
 Human output prints `[severity] CODE: message`; `--json` puts findings
-in the envelope's `findings` array.
+in the envelope's `findings` array (deep-sanitized, REQ-SEC-03).
+`res context` additionally reports `findings_by_severity` counts in
+`data` (`context.md`).
