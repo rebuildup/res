@@ -67,10 +67,10 @@ struct ObsEntry {
 
 fn obs_entry(p: &SamplePoint, interval_s: u64, now: i64) -> ObsEntry {
     ObsEntry {
-        metric: p.metric.clone(),
-        resource_key: p.resource_key.clone(),
+        metric: crate::output::sanitize_field(&p.metric),
+        resource_key: crate::output::sanitize_field(&p.resource_key),
         value: p.value,
-        unit: p.unit.clone(),
+        unit: p.unit.as_deref().map(crate::output::sanitize_field),
         observed_at: p.observed_at,
         availability: if p.value.is_some() {
             "available"
@@ -78,7 +78,7 @@ fn obs_entry(p: &SamplePoint, interval_s: u64, now: i64) -> ObsEntry {
             "unavailable"
         },
         freshness: classify(Some(p.observed_at), interval_s, now),
-        quality: p.quality.clone(),
+        quality: p.quality.as_deref().map(crate::output::sanitize_field),
     }
 }
 
@@ -117,7 +117,7 @@ struct StatsEntry {
 
 fn stats_entry(metric: &str, resource_key: String, s: &SampleStats) -> StatsEntry {
     StatsEntry {
-        resource_key,
+        resource_key: crate::output::sanitize_field(&resource_key),
         metric: metric.to_string(),
         count: s.count,
         min: s.min,
@@ -140,11 +140,18 @@ fn emit(
 ) -> AppResult<ExitCode> {
     if json {
         let env = EnvironmentInfo::current(cfg.identity.as_ref());
-        let mut envl = Envelope::new(env, data);
-        envl.findings = findings
+        let mut data = data;
+        let mut findings_json: Vec<serde_json::Value> = findings
             .iter()
             .map(|f| serde_json::to_value(f).unwrap_or(serde_json::Value::Null))
             .collect();
+        // REQ-SEC-03: no control characters or ANSI escapes reach agents.
+        crate::output::sanitize_json(&mut data);
+        findings_json
+            .iter_mut()
+            .for_each(crate::output::sanitize_json);
+        let mut envl = Envelope::new(env, data);
+        envl.findings = findings_json;
         println!(
             "{}",
             envl.to_json()
@@ -162,7 +169,12 @@ fn print_findings(findings: &[Finding]) {
             .ok()
             .and_then(|v| v.as_str().map(str::to_string))
             .unwrap_or_default();
-        println!("[{}] {}: {}", sev, f.code, f.message);
+        println!(
+            "[{}] {}: {}",
+            sev,
+            f.code,
+            crate::output::sanitize_field(&f.message)
+        );
     }
 }
 
@@ -171,16 +183,16 @@ fn print_findings(findings: &[Finding]) {
 /// data, so it does not belong in `diagnostics::evaluate`.
 fn host_capacity_finding(cap: &crate::wsl::HostCapacity, now: i64) -> Option<Finding> {
     let reason = cap.unknown_reason()?;
-    Some(Finding {
-        code: "HOST_CAPACITY_UNKNOWN".to_string(),
-        severity: diagnostics::Severity::Warning,
-        target: "windows-host".to_string(),
-        observed_at: now,
-        freshness: Freshness::Fresh,
-        evidence: serde_json::json!({ "reason": reason }),
-        message: format!("windows host capacity unknown: {reason}"),
-        cli: Some("res disk".to_string()),
-    })
+    Some(Finding::new(
+        "HOST_CAPACITY_UNKNOWN",
+        diagnostics::Severity::Warning,
+        "windows-host",
+        now,
+        Freshness::Fresh,
+        serde_json::json!({ "reason": reason }),
+        format!("windows host capacity unknown: {reason}"),
+        Some("res disk".to_string()),
+    ))
 }
 
 /// Reference Windows host capacity when running under WSL (REQ-WSL-02).
@@ -203,10 +215,10 @@ struct CategoryStatus {
     next_due_at: Option<i64>,
 }
 
-pub fn run_status(json: bool) -> AppResult<ExitCode> {
-    let (db, cfg, _dirs) = open_readonly()?;
-    let now = now_ms();
-    let states = db.all_collection_states().map_err(storage_failure)?;
+/// Per-category freshness/outcome summary shared by `status` and
+/// `context` (spec §5.2/§23).
+fn category_statuses(db: &Db, cfg: &Config, now: i64) -> StorageResult<Vec<CategoryStatus>> {
+    let states = db.all_collection_states()?;
     let mut categories = Vec::new();
     for cat in [
         Category::System,
@@ -214,7 +226,7 @@ pub fn run_status(json: bool) -> AppResult<ExitCode> {
         Category::Inventory,
         Category::Connectivity,
     ] {
-        let interval_s = interval_seconds(&cfg, cat);
+        let interval_s = interval_seconds(cfg, cat);
         // Categories may have multiple scopes (one per inventory root,
         // connectivity target). Freshness uses the newest success across
         // scopes; outcome/timestamps come from the most recent attempt.
@@ -227,11 +239,11 @@ pub fn run_status(json: bool) -> AppResult<ExitCode> {
             .max_by_key(|s| s.last_attempt_at.unwrap());
         categories.push(CategoryStatus {
             category: cat.as_str().to_string(),
-            scope_key: match cat_states.len() {
+            scope_key: crate::output::sanitize_field(&match cat_states.len() {
                 0 => "local".to_string(),
                 1 => cat_states[0].scope_key.clone(),
                 n => format!("{n} scopes"),
-            },
+            }),
             freshness: classify(last_success, interval_s, now),
             last_outcome: rep
                 .and_then(|s| s.last_outcome)
@@ -242,6 +254,13 @@ pub fn run_status(json: bool) -> AppResult<ExitCode> {
             next_due_at: cat_states.iter().filter_map(|s| s.next_due_at).min(),
         });
     }
+    Ok(categories)
+}
+
+pub fn run_status(json: bool) -> AppResult<ExitCode> {
+    let (db, cfg, _dirs) = open_readonly()?;
+    let now = now_ms();
+    let categories = category_statuses(&db, &cfg, now).map_err(storage_failure)?;
     let mut findings = diagnostics::evaluate(&db, &cfg, now);
     // WSL: reference Windows host capacity on demand; failure surfaces
     // as HOST_CAPACITY_UNKNOWN without failing the command (AT-17).
@@ -281,6 +300,256 @@ pub fn run_status(json: bool) -> AppResult<ExitCode> {
     Ok(ExitCode::Ok)
 }
 
+// --------------------------------------------------------------- context
+
+/// One headline metric for the agent-facing summary (spec §23).
+#[derive(Serialize)]
+struct HeadlineMetric {
+    value: Option<f64>,
+    unit: Option<String>,
+    observed_at: Option<i64>,
+    freshness: Freshness,
+}
+
+/// Largest known dev-artifact entries for one inventory root.
+#[derive(Serialize)]
+struct InventoryHighlight {
+    root_key: String,
+    observed_at: Option<i64>,
+    freshness: Freshness,
+    entries: Vec<InventoryEntryView>,
+}
+
+/// Worst-volume disk headline: highest used_pct across the latest system
+/// observation, with its own observed_at (never merged across scopes).
+#[derive(Serialize)]
+struct DiskHeadline {
+    mount_point: String,
+    used_pct: Option<f64>,
+    available_bytes: Option<i64>,
+    total_bytes: Option<i64>,
+    observed_at: i64,
+    freshness: Freshness,
+}
+
+const CONTEXT_INVENTORY_TOP: usize = 3;
+
+pub fn run_context(json: bool) -> AppResult<ExitCode> {
+    let (db, cfg, _dirs) = open_readonly()?;
+    let now = now_ms();
+    let categories = category_statuses(&db, &cfg, now).map_err(storage_failure)?;
+    let mut findings = diagnostics::evaluate(&db, &cfg, now);
+    if let Some(cap) = host_capacity()
+        && let Some(f) = host_capacity_finding(&cap, now)
+    {
+        findings.push(f);
+    }
+
+    let sys_interval = interval_seconds(&cfg, Category::System);
+    let con_interval = interval_seconds(&cfg, Category::Connectivity);
+    let inv_interval = interval_seconds(&cfg, Category::Inventory);
+
+    // Headline metrics: latest sample per metric on the host scope.
+    let mut headline = serde_json::Map::new();
+    for m in ["cpu.usage_pct", "memory.available_bytes", "memory.used_pct"] {
+        let entry = latest_metrics(&db, &[m], sys_interval, now)
+            .map_err(storage_failure)?
+            .into_iter()
+            .next();
+        headline.insert(
+            m.to_string(),
+            serde_json::to_value(entry.map(|e| HeadlineMetric {
+                value: e.value,
+                unit: e.unit,
+                observed_at: Some(e.observed_at),
+                freshness: e.freshness,
+            }))
+            .unwrap_or(serde_json::Value::Null),
+        );
+    }
+
+    // Disk headline: the fullest known volume.
+    let disk_headline = match db
+        .latest_data_observation(Category::System, "local")
+        .map_err(storage_failure)?
+    {
+        Some(o) => db
+            .volume_snapshots(&o.observation_id)
+            .map_err(storage_failure)?
+            .iter()
+            .filter_map(|v| {
+                let used_pct = match (v.total_bytes, v.used_bytes) {
+                    (Some(t), Some(u)) if t > 0 => Some(u as f64 / t as f64 * 100.0),
+                    _ => None,
+                }?;
+                Some(DiskHeadline {
+                    mount_point: crate::output::sanitize_field(&v.mount_point),
+                    used_pct: Some(used_pct),
+                    available_bytes: v.available_bytes,
+                    total_bytes: v.total_bytes,
+                    observed_at: o.finished_at,
+                    freshness: classify(Some(o.finished_at), sys_interval, now),
+                })
+            })
+            .max_by(|a, b| {
+                a.used_pct
+                    .partial_cmp(&b.used_pct)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .map(|d| serde_json::to_value(d).unwrap_or(serde_json::Value::Null)),
+        None => None,
+    };
+    headline.insert(
+        "disk_fullest_volume".to_string(),
+        disk_headline.unwrap_or(serde_json::Value::Null),
+    );
+
+    // SSH summary: one row per configured host.
+    let ssh = ssh_views(&db, &cfg, con_interval, now, None).map_err(storage_failure)?;
+
+    // Inventory highlights: top entries per scan root.
+    let inv_states = db
+        .all_collection_states()
+        .map_err(storage_failure)?
+        .into_iter()
+        .filter(|s| s.category == Category::Inventory)
+        .collect::<Vec<_>>();
+    let mut highlights = Vec::new();
+    for st in &inv_states {
+        let obs = db
+            .latest_data_observation(Category::Inventory, &st.scope_key)
+            .map_err(storage_failure)?;
+        let Some(o) = obs else { continue };
+        let rows = db
+            .inventory_snapshots(&o.observation_id)
+            .map_err(storage_failure)?;
+        let entries = rows
+            .iter()
+            .take(CONTEXT_INVENTORY_TOP)
+            .map(|e| InventoryEntryView {
+                path: crate::output::sanitize_field(&e.path),
+                category: crate::output::sanitize_field(&e.category),
+                apparent_bytes: e.apparent_bytes,
+                allocated_bytes: e.allocated_bytes,
+                size_quality: e.size_quality.as_deref().map(crate::output::sanitize_field),
+                last_modified_at: e.last_modified_at,
+            })
+            .collect::<Vec<_>>();
+        if entries.is_empty() {
+            continue;
+        }
+        highlights.push(InventoryHighlight {
+            root_key: crate::output::sanitize_field(&st.scope_key),
+            observed_at: Some(o.finished_at),
+            freshness: classify(Some(o.finished_at), inv_interval, now),
+            entries,
+        });
+    }
+
+    let mut by_severity = serde_json::Map::new();
+    for sev in [
+        diagnostics::Severity::Info,
+        diagnostics::Severity::Warning,
+        diagnostics::Severity::Critical,
+    ] {
+        let n = findings.iter().filter(|f| f.severity == sev).count();
+        by_severity.insert(
+            serde_json::to_value(sev)
+                .ok()
+                .and_then(|v| v.as_str().map(str::to_string))
+                .unwrap_or_default(),
+            serde_json::json!(n),
+        );
+    }
+
+    let data = serde_json::json!({
+        "categories": categories,
+        "headline": headline,
+        "ssh": ssh,
+        "inventory_highlights": highlights,
+        "findings_by_severity": by_severity,
+    });
+
+    if json {
+        return emit(json, &cfg, data, &findings, |_| {});
+    }
+    // Human rendering: facts first, then findings, then data-derived
+    // suggestions clearly separated from observations (REQ-SEC-03).
+    let env = EnvironmentInfo::current(cfg.identity.as_ref());
+    println!(
+        "res context — {} / {} ({})",
+        env.hostname.as_deref().unwrap_or("unknown"),
+        env.platform,
+        env.architecture
+    );
+    for c in categories {
+        println!(
+            "  {:<13} {:<8} outcome={:<7}",
+            c.category,
+            serde_json::to_value(c.freshness)
+                .ok()
+                .and_then(|v| v.as_str().map(str::to_string))
+                .unwrap_or_default(),
+            c.last_outcome,
+        );
+    }
+    for (name, m) in [
+        ("cpu", headline.get("cpu.usage_pct")),
+        ("memory avail", headline.get("memory.available_bytes")),
+        ("memory used", headline.get("memory.used_pct")),
+    ] {
+        if let Some(v) = m {
+            let unit = v["unit"].as_str().unwrap_or("");
+            let val = match v["value"].as_f64() {
+                Some(x) if unit == "bytes" => format!("{:.1} GiB", x / (1024.0 * 1024.0 * 1024.0)),
+                Some(x) => format!("{x:.1}"),
+                None => "n/a".to_string(),
+            };
+            println!("  {name:<14} {val} {unit}");
+        }
+    }
+    if let Some(d) = headline.get("disk_fullest_volume").filter(|v| !v.is_null()) {
+        let pct = d["used_pct"]
+            .as_f64()
+            .map(|x| format!("{x:.1}%"))
+            .unwrap_or_else(|| "n/a".to_string());
+        println!(
+            "  {:<14} {} used ({})",
+            "disk fullest",
+            crate::output::sanitize_field(d["mount_point"].as_str().unwrap_or("?")),
+            pct,
+        );
+    }
+    if !highlights.is_empty() {
+        println!("\nlargest known dev artifacts:");
+        for h in &highlights {
+            for e in &h.entries {
+                let size = e
+                    .apparent_bytes
+                    .map(|b| format!("{:.1} MiB", b as f64 / (1024.0 * 1024.0)))
+                    .unwrap_or_else(|| "n/a".to_string());
+                println!("  {:>10}  {:<22} {}", size, e.category, e.path);
+            }
+        }
+    }
+    if !ssh.is_empty() {
+        println!("\nssh hosts:");
+        for h in &ssh {
+            println!("  {:<24} {}", h.host, h.status);
+        }
+    }
+    print_findings(&findings);
+    // Data-derived suggestions only — never executed, never instructions.
+    let suggestions: Vec<&str> = findings.iter().filter_map(|f| f.cli.as_deref()).collect();
+    if !suggestions.is_empty() {
+        println!("\nsuggested checks (derived from observed data):");
+        for s in suggestions {
+            println!("  {s}");
+        }
+    }
+    Ok(ExitCode::Ok)
+}
+
 // ------------------------------------------------------------------ disk
 
 #[derive(Serialize)]
@@ -304,10 +573,10 @@ fn volume_view(v: &VolumeRow, obs: &ObservationRow, interval_s: u64, now: i64) -
         _ => None,
     };
     VolumeView {
-        volume_key: v.volume_key.clone(),
-        mount_point: v.mount_point.clone(),
-        fs_type: v.fs_type.clone(),
-        volume_id: v.volume_id.clone(),
+        volume_key: crate::output::sanitize_field(&v.volume_key),
+        mount_point: crate::output::sanitize_field(&v.mount_point),
+        fs_type: v.fs_type.as_deref().map(crate::output::sanitize_field),
+        volume_id: v.volume_id.as_deref().map(crate::output::sanitize_field),
         total_bytes: v.total_bytes,
         available_bytes: v.available_bytes,
         used_bytes: v.used_bytes,
@@ -378,11 +647,11 @@ fn inventory_root_view(
                 .iter()
                 .take(top)
                 .map(|e| InventoryEntryView {
-                    path: e.path.clone(),
-                    category: e.category.clone(),
+                    path: crate::output::sanitize_field(&e.path),
+                    category: crate::output::sanitize_field(&e.category),
                     apparent_bytes: e.apparent_bytes,
                     allocated_bytes: e.allocated_bytes,
-                    size_quality: e.size_quality.clone(),
+                    size_quality: e.size_quality.as_deref().map(crate::output::sanitize_field),
                     last_modified_at: e.last_modified_at,
                 })
                 .collect();
@@ -398,7 +667,7 @@ fn inventory_root_view(
         None => (0, Vec::new(), Vec::new(), None, "never".to_string(), None),
     };
     Ok(InventoryRootView {
-        root_key: st.scope_key.clone(),
+        root_key: crate::output::sanitize_field(&st.scope_key),
         observation_id: obs_id,
         outcome,
         observed_at,
@@ -637,7 +906,7 @@ pub fn run_disk(json: bool, args: &DiskArgs) -> AppResult<ExitCode> {
                 .unwrap_or_else(|| "n/a".to_string());
             println!(
                 "  {:<8} avail {:>8}  observed_at={}",
-                v.mount_point,
+                crate::output::sanitize_field(&v.mount_point),
                 avail,
                 v.observed_at
                     .map(|t| t.to_string())
@@ -645,19 +914,26 @@ pub fn run_disk(json: bool, args: &DiskArgs) -> AppResult<ExitCode> {
             );
         }
         match (&vhdx.base_path, &vhdx.backing_mount_point) {
-            (Some(base), Some(mount)) => println!("  vhdx {} -> backed by {}", base, mount),
+            (Some(base), Some(mount)) => println!(
+                "  vhdx {} -> backed by {}",
+                crate::output::sanitize_field(base),
+                crate::output::sanitize_field(mount)
+            ),
             (Some(base), None) => println!(
                 "  vhdx {} -> backing volume unknown ({})",
-                base,
-                vhdx.reason.as_deref().unwrap_or("unresolved")
+                crate::output::sanitize_field(base),
+                crate::output::sanitize_field(vhdx.reason.as_deref().unwrap_or("unresolved"))
             ),
             _ => println!(
                 "  vhdx placement unknown ({})",
-                vhdx.reason.as_deref().unwrap_or("unresolved")
+                crate::output::sanitize_field(vhdx.reason.as_deref().unwrap_or("unresolved"))
             ),
         }
     } else if let Some(crate::wsl::HostCapacity::Unavailable { reason }) = &host {
-        println!("\nwindows host: capacity unknown ({reason})");
+        println!(
+            "\nwindows host: capacity unknown ({})",
+            crate::output::sanitize_field(reason)
+        );
     }
     print_findings(&findings);
     Ok(ExitCode::Ok)
@@ -867,9 +1143,15 @@ struct ProcessView {
 fn process_view(p: &ProcessRow, obs: &ObservationRow, interval_s: u64, now: i64) -> ProcessView {
     ProcessView {
         pid: p.pid,
-        process_name: p.process_name.clone(),
-        executable_path: p.executable_path.clone(),
-        working_directory: p.working_directory.clone(),
+        process_name: p.process_name.as_deref().map(crate::output::sanitize_field),
+        executable_path: p
+            .executable_path
+            .as_deref()
+            .map(crate::output::sanitize_field),
+        working_directory: p
+            .working_directory
+            .as_deref()
+            .map(crate::output::sanitize_field),
         parent_pid: p.parent_pid,
         process_started_at: p.process_started_at,
         process_age_ms: p.process_started_at.map(|t| obs.finished_at - t),
@@ -1010,13 +1292,17 @@ pub fn run_ports(json: bool, args: &PortsArgs) -> AppResult<ExitCode> {
         .map(|p| {
             let owner = p.pid.and_then(|pid| by_pid.get(&pid).copied());
             PortView {
-                protocol: p.protocol.clone(),
-                local_address: p.local_address.clone(),
+                protocol: crate::output::sanitize_field(&p.protocol),
+                local_address: crate::output::sanitize_field(&p.local_address),
                 local_port: p.local_port,
-                socket_state: p.socket_state.clone(),
+                socket_state: crate::output::sanitize_field(&p.socket_state),
                 pid: p.pid,
-                process_name: owner.and_then(|o| o.process_name.clone()),
-                executable_path: owner.and_then(|o| o.executable_path.clone()),
+                process_name: owner
+                    .and_then(|o| o.process_name.as_deref())
+                    .map(crate::output::sanitize_field),
+                executable_path: owner
+                    .and_then(|o| o.executable_path.as_deref())
+                    .map(crate::output::sanitize_field),
                 process_started_at: p
                     .process_started_at
                     .or_else(|| owner.and_then(|o| o.process_started_at)),
@@ -1111,11 +1397,15 @@ struct SshHostView {
     freshness: Freshness,
 }
 
-pub fn run_ssh(json: bool, args: &SshArgs) -> AppResult<ExitCode> {
-    let (db, cfg, _dirs) = open_readonly()?;
-    let now = now_ms();
-    let interval_s = interval_seconds(&cfg, Category::Connectivity);
-
+/// SSH host views for every configured host (deduplicated), optionally
+/// filtered to one alias. Shared by `ssh` and `context`.
+fn ssh_views(
+    db: &Db,
+    cfg: &Config,
+    interval_s: u64,
+    now: i64,
+    host_filter: Option<&str>,
+) -> StorageResult<Vec<SshHostView>> {
     // Configured hosts only — `~/.ssh/config` is never enumerated
     // (REQ-CON-01). Duplicate aliases collapse to one row.
     let mut seen = std::collections::HashSet::new();
@@ -1124,14 +1414,12 @@ pub fn run_ssh(json: bool, args: &SshArgs) -> AppResult<ExitCode> {
         if !seen.insert(h.host.clone()) {
             continue;
         }
-        if let Some(q) = &args.host
-            && h.host != *q
+        if let Some(q) = host_filter
+            && h.host != q
         {
             continue;
         }
-        let obs = db
-            .latest_data_observation(Category::Connectivity, &h.host)
-            .map_err(storage_failure)?;
+        let obs = db.latest_data_observation(Category::Connectivity, &h.host)?;
         let row = obs.as_ref().and_then(|o| {
             db.connectivity_results(&o.observation_id)
                 .ok()?
@@ -1146,12 +1434,15 @@ pub fn run_ssh(json: bool, args: &SshArgs) -> AppResult<ExitCode> {
         });
         let observed_at = obs.as_ref().map(|o| o.finished_at);
         hosts.push(SshHostView {
-            host: h.host.clone(),
+            host: crate::output::sanitize_field(&h.host),
             status: row
                 .as_ref()
                 .map(|r| r.status.clone())
                 .unwrap_or_else(|| "never".to_string()),
-            probe_kind: row.as_ref().map(|r| r.probe_kind.clone()),
+            probe_kind: row
+                .as_ref()
+                .map(|r| r.probe_kind.clone())
+                .map(|k| crate::output::sanitize_field(&k)),
             duration_ms: row.as_ref().and_then(|r| r.duration_ms),
             consecutive_failures: row.as_ref().map(|r| r.consecutive_failures).unwrap_or(0),
             next_probe_at: row.as_ref().and_then(|r| r.next_probe_at),
@@ -1159,6 +1450,15 @@ pub fn run_ssh(json: bool, args: &SshArgs) -> AppResult<ExitCode> {
             freshness: classify(observed_at, interval_s, now),
         });
     }
+    Ok(hosts)
+}
+
+pub fn run_ssh(json: bool, args: &SshArgs) -> AppResult<ExitCode> {
+    let (db, cfg, _dirs) = open_readonly()?;
+    let now = now_ms();
+    let interval_s = interval_seconds(&cfg, Category::Connectivity);
+    let hosts =
+        ssh_views(&db, &cfg, interval_s, now, args.host.as_deref()).map_err(storage_failure)?;
 
     let data = serde_json::json!({
         "hosts": hosts,
@@ -1252,9 +1552,9 @@ pub fn run_network(json: bool, args: &NetworkArgs) -> AppResult<ExitCode> {
             .map_err(storage_failure)?
             .iter()
             .map(|i| IfaceView {
-                ifname: i.ifname.clone(),
-                link_state: i.link_state.clone(),
-                if_kind: i.if_kind.clone(),
+                ifname: crate::output::sanitize_field(&i.ifname),
+                link_state: i.link_state.as_deref().map(crate::output::sanitize_field),
+                if_kind: i.if_kind.as_deref().map(crate::output::sanitize_field),
                 rx_bytes: i.rx_bytes,
                 tx_bytes: i.tx_bytes,
                 observed_at: o.finished_at,
@@ -1292,7 +1592,7 @@ pub fn run_network(json: bool, args: &NetworkArgs) -> AppResult<ExitCode> {
                         }));
                     }
                     None => stats.push(IfaceStats {
-                        ifname,
+                        ifname: crate::output::sanitize_field(&ifname),
                         rx_delta_bytes: if is_rx { delta } else { None },
                         tx_delta_bytes: if is_rx { None } else { delta },
                         first_at: s.first_at,

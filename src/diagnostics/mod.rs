@@ -45,7 +45,7 @@ pub struct Finding {
 
 impl Finding {
     #[allow(clippy::too_many_arguments)]
-    fn new(
+    pub(crate) fn new(
         code: &str,
         severity: Severity,
         target: impl Into<String>,
@@ -55,15 +55,18 @@ impl Finding {
         message: impl Into<String>,
         cli: Option<String>,
     ) -> Self {
+        // Externally-sourced text (targets, messages, CLI hints) is
+        // sanitized so findings cannot carry control characters into
+        // human or agent output (REQ-SEC-03).
         Self {
             code: code.to_string(),
             severity,
-            target: target.into(),
+            target: crate::output::sanitize_field(&target.into()),
             observed_at,
             freshness,
             evidence,
-            message: message.into(),
-            cli,
+            message: crate::output::sanitize_field(&message.into()),
+            cli: cli.map(|c| crate::output::sanitize_field(&c)),
         }
     }
 }
@@ -856,5 +859,22 @@ mod tests {
         let findings = evaluate(&db, &Config::default(), now);
         assert!(!findings.iter().any(|f| f.code.starts_with("LARGE_")));
         assert!(!findings.iter().any(|f| f.code == "INVENTORY_INCOMPLETE"));
+    }
+
+    #[test]
+    fn finding_new_sanitizes_externally_sourced_text() {
+        let f = Finding::new(
+            "TEST",
+            Severity::Info,
+            "tar\u{1b}[31mget",
+            0,
+            Freshness::Fresh,
+            serde_json::json!({}),
+            "msg\nwith\ttab",
+            Some("res disk\u{7}".to_string()),
+        );
+        assert_eq!(f.target, "target");
+        assert_eq!(f.message, "msg with tab");
+        assert_eq!(f.cli.as_deref(), Some("res disk"));
     }
 }

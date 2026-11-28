@@ -20,7 +20,7 @@ One row per requirement; IDs are stable — do not renumber.
 | REQ-PRN-03 | Agent-independent collection | spec §1.2, in §3.2 | docs/specs/collector.md | AT-01, AT-02 | #8 | spec 定義済み |
 | REQ-PRN-04 | Proactive notification | spec §1.2, in §3.2 | — | AT-18 | #17 | spec 定義済み |
 | REQ-PRN-05 | Non-invasive integration | spec §1.2, spec §9.2, in §3.2/§39 | — | AT-26, AT-28 | #6, #19 | spec 定義済み |
-| REQ-PRN-06 | Problem-oriented utility | spec §1.2, spec §5.3, in §3.2/§23 | — | AT-11 | #15 | spec 定義済み |
+| REQ-PRN-06 | Problem-oriented utility | spec §1.2, spec §5.3, in §3.2/§23 | docs/specs/context.md | AT-11 | #15 | spec 定義済み |
 | REQ-PRN-07 | Bounded consumption | spec §1.2, spec §9.3, in §3.2/§43〜44 | docs/specs/retention.md | AT-30 | #10 | spec 定義済み |
 | REQ-PRN-08 | Knowledge separation | spec §1.2, spec §8, in §3.2/§30 | — | AT-29 | #18 | spec 定義済み |
 | REQ-DATA-01 | SQLite を永続正本に使用 | spec §3.1, in §9 | docs/specs/configuration.md | AT-01 | #7 | spec 定義済み |

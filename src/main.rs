@@ -33,6 +33,7 @@ fn run(cli: Cli) -> AppResult<ExitCode> {
         Command::Ports(args) => res::commands::run_ports(cli.json, &args),
         Command::Network(args) => res::commands::run_network(cli.json, &args),
         Command::Ssh(args) => res::commands::run_ssh(cli.json, &args),
+        Command::Context(_) => res::commands::run_context(cli.json),
         _ => Err(Failure::runtime("command is not implemented yet")),
     }
 }
