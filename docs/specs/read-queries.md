@@ -9,7 +9,7 @@ exit codes (this file does not repeat them).
 | Command | Data |
 | --- | --- |
 | `res status` | per-category freshness/last outcome/timestamps + all findings |
-| `res disk [--top N] [--volume X] [--since D]` | latest volume snapshot + per-root storage-inventory top-N + optional per-volume `storage.available_bytes` stats |
+| `res disk [--top N] [--volume X] [--since D]` | latest volume snapshot + per-root storage-inventory top-N + optional per-volume `storage.available_bytes` stats + (WSL only) Windows host reference `wsl_host` |
 | `res cpu [--since D]` | latest `cpu.*` metrics + optional stats |
 | `res memory [--since D]` | latest `memory.*` metrics + optional stats |
 | `res ssh [--host H]` | per-configured-host latest probe status, failures, `next_probe_at`, freshness |
