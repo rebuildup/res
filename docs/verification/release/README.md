@@ -43,4 +43,6 @@ unverified is claimed as passed.
 - `distribution.md` — install/update/uninstall/plugin/dotfiles paths
 - `skill-eval.md` — AT-29 evaluation at pinned aude-skills SHA +
   formal distribution path
+- `deployment.md` — per-device CLI/Collector/Plugin installation and
+  autonomous operation status (Issue #40)
 - `evidence/` — raw outputs referenced above
