@@ -21,3 +21,4 @@ Contract files are created by the implementation Issues derived in Issue #3.
 | `runtime-collector.md` | Process/port/NIC observation, interval CPU%, port ownership, per-interface counters | #11 |
 | `inventory-collector.md` | Configured-root capacity scan, size measurement, deterministic classification, completeness contract | #12 |
 | `connectivity-collector.md` | Configured-host SSH probes, status classification, backoff, `res ssh` read path | #13 |
+| `wsl-interop.md` | Windows/WSL canonical separation, `res.exe` host reference, VHDX backing correlation, `HOST_CAPACITY_UNKNOWN` | #14 |

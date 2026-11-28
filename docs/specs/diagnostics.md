@@ -49,6 +49,7 @@ older = `stale`; never observed = `unknown`. See `freshness.rs`.
 | `INVENTORY_INCOMPLETE` | warning | inventory observation `partial` or `inventory.scan.complete=0` |
 | `SSH_UNREACHABLE` | warning | latest real probe status is a failure class (`timeout`, `connection_refused`, `dns_failure`, `proxy_failure`, `remote_command_failed`, `unknown_failure`) |
 | `SSH_AUTH_FAILED` | warning | latest real probe status is `authentication_failed` or `host_key_error` |
+| `HOST_CAPACITY_UNKNOWN` | warning | emitted by `status`/`disk` on WSL when the `res.exe` reference or VHDX backing correlation fails (live interop call, not `evaluate`) |
 
 Thresholds (config `thresholds.*`, REQ-DIA-04):
 
@@ -69,16 +70,18 @@ Thresholds (config `thresholds.*`, REQ-DIA-04):
 
 `LARGE_BUILD_ARTIFACTS`, `LARGE_CACHE`, `INVENTORY_INCOMPLETE` are live
 (#12, `inventory-collector.md`); `SSH_UNREACHABLE`, `SSH_AUTH_FAILED` are
-live (#13, `connectivity-collector.md`); `PORT_IN_USE` is emitted
-directly by `res ports --port` (#11), not by `evaluate`. Still pending:
-`HOST_CAPACITY_UNKNOWN` (#14). The full code list remains `REQ-DIA-03`;
-`diagnostics::CODES` lists what `evaluate` implements.
+live (#13, `connectivity-collector.md`); `HOST_CAPACITY_UNKNOWN` is
+emitted directly by `status`/`disk` on WSL (#14,
+`wsl-interop.md`), as is `PORT_IN_USE` via `res ports --port` (#11) —
+neither goes through `evaluate`. All `REQ-DIA-03` codes are now
+implemented; `diagnostics::CODES` lists what `evaluate` covers.
 
 ## Surfacing
 
 `res status` emits all findings; `disk` emits `DISK_*` plus the
 inventory codes (`LARGE_*`, `INVENTORY_INCOMPLETE`); `ssh` emits
-`SSH_*` plus staleness/collection codes; `cpu`/`memory` emit their
-domain's subset plus staleness/collection codes.
+`SSH_*` plus staleness/collection codes; `status`/`disk` on WSL may add
+`HOST_CAPACITY_UNKNOWN`; `cpu`/`memory` emit their domain's subset plus
+staleness/collection codes.
 Human output prints `[severity] CODE: message`; `--json` puts findings
 in the envelope's `findings` array.
