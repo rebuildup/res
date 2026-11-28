@@ -34,7 +34,6 @@ unsafe extern "C" {
 }
 
 const PROC_PIDTBSDINFO: c_int = 3;
-const PROC_PIDTASKINFO: c_int = 4;
 const RUSAGE_INFO_V4: c_int = 4;
 const MAXPATHLEN: usize = 1024;
 
@@ -65,31 +64,6 @@ struct ProcBsdInfo {
     pbi_nice: i32,
     pbi_start_tvsec: u64,
     pbi_start_tvusec: u64,
-}
-
-/// `struct proc_taskinfo` (only `pti_resident_size` is used; the full
-/// layout is kept so the kernel copyout size matches).
-#[repr(C)]
-#[derive(Default)]
-struct ProcTaskInfo {
-    pti_virtual_size: u64,
-    pti_resident_size: u64,
-    pti_total_user: u64,
-    pti_total_system: u64,
-    pti_threads_user: u64,
-    pti_threads_system: u64,
-    pti_policy: i32,
-    pti_faults: i32,
-    pti_pageins: i32,
-    pti_cow_faults: i32,
-    pti_messages_sent: i32,
-    pti_messages_received: i32,
-    pti_syscalls_mach: i32,
-    pti_syscalls_unix: i32,
-    pti_csw: i32,
-    pti_threadnum: i32,
-    pti_numrunning: i32,
-    pti_priority: i32,
 }
 
 /// Prefix of `struct rusage_info_v4` (`bsd/sys/resource.h`): uuid then
@@ -259,7 +233,7 @@ fn parse_lsof_ports(text: &str) -> Vec<(i64, String, u16)> {
     for line in text.lines() {
         // Field tag is a single ASCII byte; byte index 1 is always a
         // char boundary.
-        let Some((&tag, val)) = line.as_bytes().split_first() else {
+        let Some(&tag) = line.as_bytes().first() else {
             continue;
         };
         let val = &line[1..];
