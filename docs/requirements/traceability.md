@@ -5,7 +5,7 @@ implementation contracts, acceptance conditions, and GitHub Issues.
 One row per requirement; IDs are stable — do not renumber.
 
 - 設計参照: `spec.md` の章・入力資料の章番号、または `docs/adr/`。
-- 契約 (`docs/specs/`): 実装契約ファイルは各実装 Issue で作成する。現時点では未作成。
+- 契約 (`docs/specs/`): 実装契約ファイルは各実装 Issue で作成する。現存: `cli.md`・`configuration.md`（Issue #6）。
 - 受入条件: `spec.md` 第 10 章の `AT-xx`。
 - Issue: Work Unit Issue（#6〜#19、Issue #3 で登録・依存関係設定済み）への割当。複数 Issue に跨る要求は主担当を先に記す。
 
@@ -23,10 +23,10 @@ One row per requirement; IDs are stable — do not renumber.
 | REQ-PRN-06 | Problem-oriented utility | spec §1.2, spec §5.3, in §3.2/§23 | — | AT-11 | #15 | spec 定義済み |
 | REQ-PRN-07 | Bounded consumption | spec §1.2, spec §9.3, in §3.2/§43〜44 | — | AT-30 | #10 | spec 定義済み |
 | REQ-PRN-08 | Knowledge separation | spec §1.2, spec §8, in §3.2/§30 | — | AT-29 | #18 | spec 定義済み |
-| REQ-DATA-01 | SQLite を永続正本に使用 | spec §3.1, in §9 | — | AT-01 | #7 | spec 定義済み |
-| REQ-DATA-02 | 環境ごと単一ローカル DB | spec §3.1, in §9 | — | AT-01 | #7 | spec 定義済み |
-| REQ-DATA-03 | OS 標準データ/設定領域 | spec §3.1, in §9 | — | — | #6 | spec 定義済み |
-| REQ-DATA-04 | ファイル構成・補助ファイル・セッション別 dir 禁止 | spec §3.1, in §9 | — | AT-22 | #6 | spec 定義済み |
+| REQ-DATA-01 | SQLite を永続正本に使用 | spec §3.1, in §9 | docs/specs/configuration.md | AT-01 | #7 | spec 定義済み |
+| REQ-DATA-02 | 環境ごと単一ローカル DB | spec §3.1, in §9 | docs/specs/configuration.md | AT-01 | #7 | spec 定義済み |
+| REQ-DATA-03 | OS 標準データ/設定領域 | spec §3.1, in §9 | docs/specs/configuration.md | — | #6 | spec 定義済み |
+| REQ-DATA-04 | ファイル構成・補助ファイル・セッション別 dir 禁止 | spec §3.1, in §9 | docs/specs/configuration.md | AT-22 | #6 | spec 定義済み |
 | REQ-DATA-05 | SQLite 3.51.3+ / 修正バックポート版 | spec §3.2, in §10 | — | — (doctor で確認) | #7 | spec 定義済み |
 | REQ-DATA-06 | WAL・PRAGMA 群・Query は query_only オープン | spec §3.2, in §10, R1 | — | AT-02, AT-31 | #7 | spec 定義済み |
 | REQ-DATA-07 | トランザクション分離・BEGIN IMMEDIATE・busy_timeout 分離 | spec §3.2, in §10, R2 | — | AT-04, AT-05 | #7 | spec 定義済み |
@@ -81,9 +81,9 @@ One row per requirement; IDs are stable — do not renumber.
 | REQ-CLI-01 | 読み取り系の非計測・非変更 | spec §5.2, in §21.3 | — | AT-02, AT-21 | #9 | spec 定義済み |
 | REQ-CLI-02 | 共通オプション・コマンド別引数 | spec §5.2, in §21.4 | — | AT-13, AT-14 | #9, #11, #12, #13 | spec 定義済み |
 | REQ-CLI-03 | refresh の対象・重複防止・`--force` なし | spec §5.2, in §21.5 | — | AT-07, AT-32 | #8 | spec 定義済み |
-| REQ-CLI-04 | 終了コード契約 | spec §5.2, in §21.6 | — | AT-32 | #6 | spec 定義済み |
-| REQ-CLI-05 | 出力経路・JSON 純粋性・refresh `action` | spec §5.2, in §21.7/§22, R6 | — | AT-32 | #6, #8 | spec 定義済み |
-| REQ-CLI-06 | JSON エンベロープ・公開契約・スキーマ版 | spec §5.2, in §22 | — | AT-03 | #6, #15 | spec 定義済み |
+| REQ-CLI-04 | 終了コード契約 | spec §5.2, in §21.6 | docs/specs/cli.md | AT-32 | #6 | spec 定義済み |
+| REQ-CLI-05 | 出力経路・JSON 純粋性・refresh `action` | spec §5.2, in §21.7/§22, R6 | docs/specs/cli.md | AT-32 | #6, #8 | spec 定義済み |
+| REQ-CLI-06 | JSON エンベロープ・公開契約・スキーマ版 | spec §5.2, in §22 | docs/specs/cli.md | AT-03 | #6, #15 | spec 定義済み |
 | REQ-PLG-01 | セッション開始時の自動通知 | spec §6, in §24/§26 | — | AT-18 | #17 | spec 定義済み |
 | REQ-PLG-02 | 周期的通知確認・15 分間隔 | spec §6, in §26 | — | AT-19 | #17 | spec 定義済み |
 | REQ-PLG-03 | 正常時の短い要約・重複抑制 | spec §6, in §26 | — | AT-19 | #17 | spec 定義済み |
@@ -94,8 +94,8 @@ One row per requirement; IDs are stable — do not renumber.
 | REQ-PLG-08 | 通知予算（トークン/文字数） | spec §6, in §26 | — | AT-30 | #17 | spec 定義済み |
 | REQ-PLG-09 | Hook での計測禁止・起動コスト評価 | spec §6, in §26 | — | AT-21, AT-30 | #17 | spec 定義済み |
 | REQ-PLG-10 | Fail-open | spec §6, in §26 | — | AT-26 | #17 | spec 定義済み |
-| REQ-CFG-01 | TOML 設定スキーマ | spec §7, in §27 | — | AT-27 | #6 | spec 定義済み |
-| REQ-CFG-02 | 設定管理（不正報告・秘密非保存・版管理） | spec §7, in §28 | — | AT-25 | #6 | spec 定義済み |
+| REQ-CFG-01 | TOML 設定スキーマ | spec §7, in §27 | docs/specs/configuration.md | AT-27 | #6 | spec 定義済み |
+| REQ-CFG-02 | 設定管理（不正報告・秘密非保存・版管理） | spec §7, in §28 | docs/specs/configuration.md | AT-25 | #6 | spec 定義済み |
 | REQ-OPS-01 | setup（冪等・コンソール非表示確認） | spec §7, in §29, R8 | — | AT-27, 補足 Phase 6 項目 | #16 | spec 定義済み |
 | REQ-OPS-02 | doctor の確認項目・副作用なし | spec §7, in §29 | — | — | #16 | spec 定義済み |
 | REQ-OPS-03 | uninstall（登録解除・データ既定保持） | spec §7, in §29 | — | AT-26 | #16 | spec 定義済み |
@@ -108,7 +108,7 @@ One row per requirement; IDs are stable — do not renumber.
 | REQ-TECH-03 | コード構成・単一 crate 優先 | spec §9.1, in §37 | — | — | #6 | spec 定義済み |
 | REQ-SEC-01 | 読み取り専用境界・変更操作禁止 | spec §9.2, in §39 | — | AT-28 | #6, #19 | spec 定義済み |
 | REQ-SEC-02 | 機密情報非保存・通知最小化 | spec §9.2, in §40 | — | AT-25 | #7, #11, #17 | spec 定義済み |
-| REQ-SEC-03 | 非信頼データの扱い | spec §9.2, in §41 | — | AT-25 | #6, #15 | spec 定義済み |
+| REQ-SEC-03 | 非信頼データの扱い | spec §9.2, in §41 | docs/specs/cli.md | AT-25 | #6, #15 | spec 定義済み |
 | REQ-SEC-04 | 障害分離 | spec §9.2, in §42 | — | AT-23, AT-26 | #19 | spec 定義済み |
 | REQ-PERF-01 | 性能・運用予算 | spec §9.3, in §43 | — | AT-30 | #9, #19 | spec 定義済み |
 | REQ-PERF-02 | 累積コスト測定 | spec §9.3, in §44 | — | AT-30 | #19 | spec 定義済み |

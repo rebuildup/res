@@ -1,0 +1,132 @@
+//! OS-standard data/config directory resolution and the `res` data layout.
+//!
+//! Contract: `docs/specs/configuration.md` (REQ-DATA-02/03/04, REQ-CFG-02).
+//! `RES_DATA_DIR` / `RES_CONFIG_DIR` environment overrides exist for tests and
+//! advanced use; they never default into project directories.
+
+use std::env;
+use std::path::PathBuf;
+
+/// Resolved per-user directories for one observation environment.
+#[derive(Clone, Debug)]
+pub struct ResDirs {
+    /// Holds `resources.sqlite3`, `locks/`, `ephemeral/`.
+    pub data_dir: PathBuf,
+    /// Holds `config.toml`.
+    pub config_dir: PathBuf,
+}
+
+impl ResDirs {
+    /// Canonical observation DB path (`<data-dir>/resources.sqlite3`).
+    pub fn db_path(&self) -> PathBuf {
+        self.data_dir.join("resources.sqlite3")
+    }
+
+    /// Directory for collector exclusion locks.
+    pub fn locks_dir(&self) -> PathBuf {
+        self.data_dir.join("locks")
+    }
+
+    /// Short-lived notification/dedup state (TTL-collected, not a DB).
+    pub fn ephemeral_dir(&self) -> PathBuf {
+        self.data_dir.join("ephemeral")
+    }
+
+    /// User configuration file (`<config-dir>/config.toml`).
+    pub fn config_path(&self) -> PathBuf {
+        self.config_dir.join("config.toml")
+    }
+}
+
+/// Resolve data and config directories for the current OS and user.
+///
+/// - Windows: data = `%LOCALAPPDATA%\res`, config = `%APPDATA%\res`
+/// - macOS: data = `~/Library/Application Support/res`, config = `~/.config/res`
+/// - Linux/WSL: data = `$XDG_DATA_HOME/res` or `~/.local/share/res`,
+///   config = `$XDG_CONFIG_HOME/res` or `~/.config/res`
+///
+/// `RES_DATA_DIR` / `RES_CONFIG_DIR` override the respective directory.
+pub fn resolve_dirs() -> ResDirs {
+    let home = home_dir();
+    let (default_data, default_config) = default_dirs(&home);
+    ResDirs {
+        data_dir: env::var_os("RES_DATA_DIR")
+            .map(PathBuf::from)
+            .unwrap_or(default_data),
+        config_dir: env::var_os("RES_CONFIG_DIR")
+            .map(PathBuf::from)
+            .unwrap_or(default_config),
+    }
+}
+
+fn default_dirs(home: &std::path::Path) -> (PathBuf, PathBuf) {
+    if cfg!(target_os = "windows") {
+        let local = env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join("AppData").join("Local"));
+        let roaming = env::var_os("APPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join("AppData").join("Roaming"));
+        (local.join("res"), roaming.join("res"))
+    } else if cfg!(target_os = "macos") {
+        (
+            home.join("Library").join("Application Support").join("res"),
+            home.join(".config").join("res"),
+        )
+    } else {
+        let data = env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join(".local").join("share"));
+        let config = env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join(".config"));
+        (data.join("res"), config.join("res"))
+    }
+}
+
+fn home_dir() -> PathBuf {
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(profile) = env::var_os("USERPROFILE") {
+            return PathBuf::from(profile);
+        }
+        if let (Some(drive), Some(path)) = (env::var_os("HOMEDRIVE"), env::var_os("HOMEPATH")) {
+            let mut p = PathBuf::from(drive);
+            p.push(path);
+            return p;
+        }
+    }
+    env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// Detect whether this process runs inside WSL.
+pub fn is_wsl() -> bool {
+    if cfg!(target_os = "linux") {
+        env::var_os("WSL_DISTRO_NAME").is_some()
+            || env::var_os("WSL_INTEROP").is_some()
+            || std::fs::read_to_string("/proc/version")
+                .map(|v| v.to_lowercase().contains("microsoft"))
+                .unwrap_or(false)
+    } else {
+        false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn layout_paths() {
+        let dirs = ResDirs {
+            data_dir: PathBuf::from("/data/res"),
+            config_dir: PathBuf::from("/cfg/res"),
+        };
+        assert_eq!(dirs.db_path(), PathBuf::from("/data/res/resources.sqlite3"));
+        assert_eq!(dirs.locks_dir(), PathBuf::from("/data/res/locks"));
+        assert_eq!(dirs.ephemeral_dir(), PathBuf::from("/data/res/ephemeral"));
+        assert_eq!(dirs.config_path(), PathBuf::from("/cfg/res/config.toml"));
+    }
+}
