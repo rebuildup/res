@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use super::model::*;
+use super::retention;
 use super::schema;
 use super::{DbKind, StorageError, StorageResult, open_connection};
 
@@ -18,6 +19,10 @@ pub struct Db {
     conn: Connection,
     kind: DbKind,
     path: PathBuf,
+    /// REQ-DATA-16 failsafe: when set, `commit_batch` drops bulk rows
+    /// (samples/inventory/snapshots/connectivity) and keeps only the
+    /// minimal observation + state + volume update.
+    failsafe: bool,
 }
 
 impl Db {
@@ -34,6 +39,7 @@ impl Db {
             conn,
             kind: DbKind::Writer,
             path: path.to_path_buf(),
+            failsafe: false,
         })
     }
 
@@ -45,6 +51,7 @@ impl Db {
             conn,
             kind: DbKind::Query,
             path: path.to_path_buf(),
+            failsafe: false,
         })
     }
 
@@ -60,6 +67,67 @@ impl Db {
     /// Writers must use `BEGIN IMMEDIATE`; queries must not write.
     pub fn conn(&self) -> &Connection {
         &self.conn
+    }
+
+    /// Mutable connection for maintenance operations (retention,
+    /// checkpoint). Writer connections only in practice.
+    pub fn conn_mut(&mut self) -> &mut Connection {
+        &mut self.conn
+    }
+
+    /// Enable/disable the REQ-DATA-16 failsafe write restriction.
+    /// Callers decide activation (volume free space vs budget); the DB
+    /// only enforces it.
+    pub fn set_failsafe(&mut self, on: bool) {
+        self.failsafe = on;
+    }
+
+    pub fn failsafe(&self) -> bool {
+        self.failsafe
+    }
+
+    /// Apply the retention policy (REQ-DATA-14/16). Writer only.
+    pub fn apply_retention(&mut self, now_ms: i64) -> StorageResult<retention::RetentionStats> {
+        retention::apply_transaction(&mut self.conn, now_ms)
+    }
+
+    /// Low-frequency capacity maintenance: WAL checkpoint always,
+    /// `VACUUM` only when the main DB file exceeds `db_budget_bytes`.
+    /// Runs at most once per `retention::MAINTENANCE_INTERVAL_MS`.
+    /// Returns `true` when maintenance actually ran.
+    pub fn maybe_maintain(&mut self, now_ms: i64, db_budget_bytes: u64) -> StorageResult<bool> {
+        let last: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT value FROM schema_meta WHERE key='last_maintenance_at'",
+                [],
+                |r| r.get::<_, String>(0).map(|s| s.parse::<i64>().unwrap_or(0)),
+            )
+            .optional()
+            .map_err(StorageError::from)?;
+        if let Some(t) = last
+            && now_ms - t < retention::MAINTENANCE_INTERVAL_MS
+        {
+            return Ok(false);
+        }
+        // Checkpoint first so VACUUM sees the smallest possible file.
+        self.conn
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
+            .map_err(StorageError::from)?;
+        let db_len = std::fs::metadata(&self.path).map(|m| m.len()).unwrap_or(0);
+        if db_len > db_budget_bytes {
+            // Rare, explicit reclaim — never per-commit (REQ-DATA-16).
+            self.conn
+                .execute_batch("VACUUM")
+                .map_err(StorageError::from)?;
+        }
+        self.conn
+            .execute(
+                "INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('last_maintenance_at', ?1)",
+                [now_ms.to_string()],
+            )
+            .map_err(StorageError::from)?;
+        Ok(true)
     }
 
     /// Stored schema version (0 when the DB predates `schema_meta`).
@@ -101,6 +169,34 @@ impl Db {
                 "query connections cannot commit batches".to_string(),
             ));
         }
+        // REQ-DATA-16 failsafe: under disk pressure keep only the minimal
+        // observation + collection_state + volume_snapshot update; bulk
+        // rows are dropped so the last good snapshot stays readable.
+        let mut owned;
+        let batch = if self.failsafe {
+            owned = batch.clone();
+            let dropped = !owned.samples.is_empty()
+                || !owned.inventory.is_empty()
+                || !owned.processes.is_empty()
+                || !owned.ports.is_empty()
+                || !owned.connectivity.is_empty();
+            owned.samples.clear();
+            owned.inventory.clear();
+            owned.processes.clear();
+            owned.ports.clear();
+            owned.connectivity.clear();
+            if dropped {
+                if owned.observation.outcome == Outcome::Success {
+                    owned.observation.outcome = Outcome::Partial;
+                }
+                if owned.observation.error_code.is_none() {
+                    owned.observation.error_code = Some("failsafe_disk_critical".to_string());
+                }
+            }
+            &owned
+        } else {
+            batch
+        };
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -762,6 +858,38 @@ mod tests {
             .unwrap();
         assert_eq!(latest.observation_id, "bad");
         assert_eq!(latest.outcome, Outcome::Failed);
+    }
+
+    #[test]
+    fn failsafe_drops_bulk_rows_keeps_state() {
+        let dir = tmpdir();
+        let mut db = Db::open_writer(&dir.join("t.sqlite3")).unwrap();
+        db.set_failsafe(true);
+        let mut b = batch("fs-1", 1000, 2000);
+        b.volumes.push(VolumeEntry {
+            volume_key: "/".into(),
+            mount_point: "/".into(),
+            fs_type: None,
+            volume_id: None,
+            total_bytes: Some(1),
+            available_bytes: Some(1),
+            used_bytes: Some(0),
+        });
+        db.commit_batch(&b).unwrap();
+        // Samples dropped; volume snapshot + observation kept.
+        assert!(
+            db.samples_since("cpu.percent", Some("host"), 0, 10)
+                .unwrap()
+                .is_empty()
+        );
+        let vols = db.volume_snapshots("fs-1").unwrap();
+        assert_eq!(vols.len(), 1);
+        let latest = db
+            .latest_observation(Category::System, "local")
+            .unwrap()
+            .unwrap();
+        assert_eq!(latest.outcome, Outcome::Partial);
+        assert_eq!(latest.error_code.as_deref(), Some("failsafe_disk_critical"));
     }
 
     #[test]

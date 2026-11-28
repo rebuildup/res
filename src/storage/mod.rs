@@ -6,6 +6,7 @@
 
 mod model;
 mod repo;
+pub mod retention;
 mod schema;
 
 pub use model::*;

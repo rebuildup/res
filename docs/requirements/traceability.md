@@ -5,7 +5,7 @@ implementation contracts, acceptance conditions, and GitHub Issues.
 One row per requirement; IDs are stable — do not renumber.
 
 - 設計参照: `spec.md` の章・入力資料の章番号、または `docs/adr/`。
-- 契約 (`docs/specs/`): 実装契約ファイルは各実装 Issue で作成する。現存: `cli.md`・`configuration.md`（Issue #6）、`storage.md`（Issue #7）、`collector.md`・`refresh.md`（Issue #8）、`system-collector.md`・`read-queries.md`・`diagnostics.md`（Issue #9）。
+- 契約 (`docs/specs/`): 実装契約ファイルは各実装 Issue で作成する。現存: `cli.md`・`configuration.md`（Issue #6）、`storage.md`（Issue #7）、`collector.md`・`refresh.md`（Issue #8）、`system-collector.md`・`read-queries.md`・`diagnostics.md`（Issue #9）、`retention.md`（Issue #10）。
 - 受入条件: `spec.md` 第 10 章の `AT-xx`。
 - Issue: Work Unit Issue（#6〜#19、Issue #3 で登録・依存関係設定済み）への割当。複数 Issue に跨る要求は主担当を先に記す。
 
@@ -21,7 +21,7 @@ One row per requirement; IDs are stable — do not renumber.
 | REQ-PRN-04 | Proactive notification | spec §1.2, in §3.2 | — | AT-18 | #17 | spec 定義済み |
 | REQ-PRN-05 | Non-invasive integration | spec §1.2, spec §9.2, in §3.2/§39 | — | AT-26, AT-28 | #6, #19 | spec 定義済み |
 | REQ-PRN-06 | Problem-oriented utility | spec §1.2, spec §5.3, in §3.2/§23 | — | AT-11 | #15 | spec 定義済み |
-| REQ-PRN-07 | Bounded consumption | spec §1.2, spec §9.3, in §3.2/§43〜44 | — | AT-30 | #10 | spec 定義済み |
+| REQ-PRN-07 | Bounded consumption | spec §1.2, spec §9.3, in §3.2/§43〜44 | docs/specs/retention.md | AT-30 | #10 | spec 定義済み |
 | REQ-PRN-08 | Knowledge separation | spec §1.2, spec §8, in §3.2/§30 | — | AT-29 | #18 | spec 定義済み |
 | REQ-DATA-01 | SQLite を永続正本に使用 | spec §3.1, in §9 | docs/specs/configuration.md | AT-01 | #7 | spec 定義済み |
 | REQ-DATA-02 | 環境ごと単一ローカル DB | spec §3.1, in §9 | docs/specs/configuration.md | AT-01 | #7 | spec 定義済み |
@@ -36,9 +36,9 @@ One row per requirement; IDs are stable — do not renumber.
 | REQ-DATA-11 | Availability/Freshness/Outcome の分離 | spec §3.4, in §12 | docs/specs/storage.md | AT-08, AT-09 | #7 | spec 定義済み |
 | REQ-DATA-12 | UTC 保存・単調時計 | spec §3.4, in §12 | docs/specs/storage.md | — | #7 | spec 定義済み |
 | REQ-DATA-13 | 欠損のゼロ偽装禁止 | spec §3.4, in §12 | docs/specs/storage.md | AT-10 | #7 | spec 定義済み |
-| REQ-DATA-14 | 保持方針・時系列対象限定 | spec §3.5, in §13 | — | AT-22 | #10 | spec 定義済み |
-| REQ-DATA-15 | 容量予算 16/32 MiB・ログ/一時ファイル制限 | spec §3.5, in §13 | — | AT-30 | #10 | spec 定義済み |
-| REQ-DATA-16 | 保持管理・VACUUM 禁止・容量逼迫フェイルセーフ | spec §3.5, in §13, R3 | — | AT-22, AT-24 | #10 | spec 定義済み |
+| REQ-DATA-14 | 保持方針・時系列対象限定 | spec §3.5, in §13 | docs/specs/retention.md | AT-22 | #10 | spec 定義済み |
+| REQ-DATA-15 | 容量予算 16/32 MiB・ログ/一時ファイル制限 | spec §3.5, in §13 | docs/specs/retention.md | AT-30 | #10 | spec 定義済み |
+| REQ-DATA-16 | 保持管理・VACUUM 禁止・容量逼迫フェイルセーフ | spec §3.5, in §13, R3 | docs/specs/retention.md | AT-22, AT-24 | #10 | spec 定義済み |
 | REQ-COL-01 | OS スケジューラー起動・エージェント非依存 | spec §4.2, in §14 | docs/specs/collector.md | AT-01 | #8, #16 | spec 定義済み |
 | REQ-COL-02 | 参照の副作用なし・SWR 不採用 | spec §4.2, in §14 | docs/specs/collector.md | AT-02 | #8 | spec 定義済み |
 | REQ-COL-03 | 明示 refresh・重複防止・最小間隔 | spec §4.2, in §14 | docs/specs/collector.md | AT-07, AT-32 | #8 | spec 定義済み |
