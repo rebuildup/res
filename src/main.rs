@@ -38,6 +38,12 @@ fn run(cli: Cli) -> AppResult<ExitCode> {
         Command::Setup => res::lifecycle::run_setup(cli.json),
         Command::Doctor => res::lifecycle::run_doctor(cli.json),
         Command::Uninstall(args) => res::lifecycle::run_uninstall(cli.json, args.delete_data),
+        Command::Hook(args) => {
+            let runtime = res::plugin::Runtime::parse(&args.runtime)
+                .ok_or_else(|| res::output::Failure::runtime("unknown hook runtime"))?;
+            res::plugin::run_hook(runtime);
+            Ok(ExitCode::Ok)
+        }
     }
 }
 

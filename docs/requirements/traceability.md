@@ -18,7 +18,7 @@ One row per requirement; IDs are stable — do not renumber.
 | REQ-PRN-01 | Local source of truth | spec §1.2, in §3.2 | docs/specs/storage.md | AT-30 | #7 | spec 定義済み |
 | REQ-PRN-02 | Collect once, query many | spec §1.2, in §3.2 | docs/specs/collector.md | AT-01, AT-02, AT-03 | #8 | spec 定義済み |
 | REQ-PRN-03 | Agent-independent collection | spec §1.2, in §3.2 | docs/specs/collector.md | AT-01, AT-02 | #8 | spec 定義済み |
-| REQ-PRN-04 | Proactive notification | spec §1.2, in §3.2 | — | AT-18 | #17 | spec 定義済み |
+| REQ-PRN-04 | Proactive notification | spec §1.2, in §3.2 | docs/specs/plugin.md | AT-18 | #17 | spec 定義済み |
 | REQ-PRN-05 | Non-invasive integration | spec §1.2, spec §9.2, in §3.2/§39 | — | AT-26, AT-28 | #6, #19 | spec 定義済み |
 | REQ-PRN-06 | Problem-oriented utility | spec §1.2, spec §5.3, in §3.2/§23 | docs/specs/context.md | AT-11 | #15 | spec 定義済み |
 | REQ-PRN-07 | Bounded consumption | spec §1.2, spec §9.3, in §3.2/§43〜44 | docs/specs/retention.md | AT-30 | #10 | spec 定義済み |
@@ -84,16 +84,16 @@ One row per requirement; IDs are stable — do not renumber.
 | REQ-CLI-04 | 終了コード契約 | spec §5.2, in §21.6 | docs/specs/cli.md | AT-32 | #6 | spec 定義済み |
 | REQ-CLI-05 | 出力経路・JSON 純粋性・refresh `action` | spec §5.2, in §21.7/§22, R6 | docs/specs/cli.md | AT-32 | #6, #8 | spec 定義済み |
 | REQ-CLI-06 | JSON エンベロープ・公開契約・スキーマ版 | spec §5.2, in §22 | docs/specs/cli.md | AT-03 | #6, #15 | spec 定義済み |
-| REQ-PLG-01 | セッション開始時の自動通知 | spec §6, in §24/§26 | — | AT-18 | #17 | spec 定義済み |
-| REQ-PLG-02 | 周期的通知確認・15 分間隔 | spec §6, in §26 | — | AT-19 | #17 | spec 定義済み |
-| REQ-PLG-03 | 正常時の短い要約・重複抑制 | spec §6, in §26 | — | AT-19 | #17 | spec 定義済み |
-| REQ-PLG-04 | 異常時の具体的通知 | spec §6, in §26 | — | AT-20 | #17 | spec 定義済み |
-| REQ-PLG-05 | 通知の鮮度反映・fail 時の正常通知禁止 | spec §6, in §26 | — | AT-20 | #17 | spec 定義済み |
-| REQ-PLG-06 | 重複防止状態・ephemeral 保存先・TTL GC | spec §6, in §26, R7 | — | AT-19, AT-22 | #17 | spec 定義済み |
-| REQ-PLG-07 | 再通知条件・60 分間隔 | spec §6, in §26 | — | AT-20 | #17 | spec 定義済み |
-| REQ-PLG-08 | 通知予算（トークン/文字数） | spec §6, in §26 | — | AT-30 | #17 | spec 定義済み |
-| REQ-PLG-09 | Hook での計測禁止・起動コスト評価 | spec §6, in §26 | — | AT-21, AT-30 | #17 | spec 定義済み |
-| REQ-PLG-10 | Fail-open | spec §6, in §26 | — | AT-26 | #17 | spec 定義済み |
+| REQ-PLG-01 | セッション開始時の自動通知 | spec §6, in §24/§26 | docs/specs/plugin.md | AT-18 | #17 | spec 定義済み |
+| REQ-PLG-02 | 周期的通知確認・15 分間隔 | spec §6, in §26 | docs/specs/plugin.md | AT-19 | #17 | spec 定義済み |
+| REQ-PLG-03 | 正常時の短い要約・重複抑制 | spec §6, in §26 | docs/specs/plugin.md | AT-19 | #17 | spec 定義済み |
+| REQ-PLG-04 | 異常時の具体的通知 | spec §6, in §26 | docs/specs/plugin.md | AT-20 | #17 | spec 定義済み |
+| REQ-PLG-05 | 通知の鮮度反映・fail 時の正常通知禁止 | spec §6, in §26 | docs/specs/plugin.md | AT-20 | #17 | spec 定義済み |
+| REQ-PLG-06 | 重複防止状態・ephemeral 保存先・TTL GC | spec §6, in §26, R7 | docs/specs/plugin.md | AT-19, AT-22 | #17 | spec 定義済み |
+| REQ-PLG-07 | 再通知条件・60 分間隔 | spec §6, in §26 | docs/specs/plugin.md | AT-20 | #17 | spec 定義済み |
+| REQ-PLG-08 | 通知予算（トークン/文字数） | spec §6, in §26 | docs/specs/plugin.md | AT-30 | #17 | spec 定義済み |
+| REQ-PLG-09 | Hook での計測禁止・起動コスト評価 | spec §6, in §26 | docs/specs/plugin.md | AT-21, AT-30 | #17 | spec 定義済み |
+| REQ-PLG-10 | Fail-open | spec §6, in §26 | docs/specs/plugin.md | AT-26 | #17 | spec 定義済み |
 | REQ-CFG-01 | TOML 設定スキーマ | spec §7, in §27 | docs/specs/configuration.md | AT-27 | #6 | spec 定義済み |
 | REQ-CFG-02 | 設定管理（不正報告・秘密非保存・版管理） | spec §7, in §28 | docs/specs/configuration.md | AT-25 | #6 | spec 定義済み |
 | REQ-OPS-01 | setup（冪等・コンソール非表示確認） | spec §7, in §29, R8 | docs/specs/lifecycle.md, docs/specs/scheduler.md | AT-27, 補足 Phase 6 項目 | #16 | spec 定義済み |
@@ -107,7 +107,7 @@ One row per requirement; IDs are stable — do not renumber.
 | REQ-TECH-02 | 既存ユーティリティ再利用方針 | spec §9.1, in §36 | — | — | #6 | spec 定義済み |
 | REQ-TECH-03 | コード構成・単一 crate 優先 | spec §9.1, in §37 | — | — | #6 | spec 定義済み |
 | REQ-SEC-01 | 読み取り専用境界・変更操作禁止 | spec §9.2, in §39 | — | AT-28 | #6, #19 | spec 定義済み |
-| REQ-SEC-02 | 機密情報非保存・通知最小化 | spec §9.2, in §40 | — | AT-25 | #7, #11, #17 | spec 定義済み |
+| REQ-SEC-02 | 機密情報非保存・通知最小化 | spec §9.2, in §40 | docs/specs/plugin.md | AT-25 | #7, #11, #17 | spec 定義済み |
 | REQ-SEC-03 | 非信頼データの扱い | spec §9.2, in §41 | docs/specs/cli.md | AT-25 | #6, #15 | spec 定義済み |
 | REQ-SEC-04 | 障害分離 | spec §9.2, in §42 | — | AT-23, AT-26 | #19 | spec 定義済み |
 | REQ-PERF-01 | 性能・運用予算 | spec §9.3, in §43 | docs/specs/system-collector.md + docs/specs/collector.md | AT-30 | #9, #19 | spec 定義済み |

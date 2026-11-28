@@ -9,7 +9,9 @@ Public commands (clap, `src/cli.rs`):
 
 `status`, `disk`, `cpu`, `memory`, `processes`, `ports`, `network`, `ssh`,
 `context`, `refresh`, `doctor`, `setup`, `uninstall`, plus the internal
-`collect` entry point invoked by OS schedulers.
+`collect` entry point invoked by OS schedulers and the internal `hook`
+entry point invoked by agent-runtime hook configurations
+(`plugin.md`).
 
 There is no generic `inspect` command; each command maps to a concrete
 question. Internal query/render/arg handling is shared across commands.

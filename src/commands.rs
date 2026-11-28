@@ -204,15 +204,15 @@ fn host_capacity() -> Option<crate::wsl::HostCapacity> {
 // ---------------------------------------------------------------- status
 
 #[derive(Serialize)]
-struct CategoryStatus {
-    category: String,
-    scope_key: String,
-    freshness: Freshness,
+pub(crate) struct CategoryStatus {
+    pub category: String,
+    pub scope_key: String,
+    pub freshness: Freshness,
     /// success | partial | failed | never
-    last_outcome: String,
-    last_attempt_at: Option<i64>,
-    last_success_at: Option<i64>,
-    next_due_at: Option<i64>,
+    pub last_outcome: String,
+    pub last_attempt_at: Option<i64>,
+    pub last_success_at: Option<i64>,
+    pub next_due_at: Option<i64>,
 }
 
 /// Per-category freshness/outcome summary shared by `status` and
@@ -313,11 +313,11 @@ struct HeadlineMetric {
 
 /// Largest known dev-artifact entries for one inventory root.
 #[derive(Serialize)]
-struct InventoryHighlight {
-    root_key: String,
-    observed_at: Option<i64>,
-    freshness: Freshness,
-    entries: Vec<InventoryEntryView>,
+pub(crate) struct InventoryHighlight {
+    pub root_key: String,
+    pub observed_at: Option<i64>,
+    pub freshness: Freshness,
+    pub entries: Vec<InventoryEntryView>,
 }
 
 /// Worst-volume disk headline: highest used_pct across the latest system
@@ -334,26 +334,38 @@ struct DiskHeadline {
 
 const CONTEXT_INVENTORY_TOP: usize = 3;
 
-pub fn run_context(json: bool) -> AppResult<ExitCode> {
-    let (db, cfg, _dirs) = open_readonly()?;
-    let now = now_ms();
-    let categories = category_statuses(&db, &cfg, now).map_err(storage_failure)?;
-    let mut findings = diagnostics::evaluate(&db, &cfg, now);
+/// Everything `res context` knows, shared with the agent Plugin hook
+/// (`plugin` module) so notifications and the CLI never diverge.
+pub(crate) struct ContextData {
+    /// Envelope `data` payload.
+    pub data: serde_json::Value,
+    /// Full diagnostic set (envelope `findings`).
+    pub findings: Vec<Finding>,
+    pub categories: Vec<CategoryStatus>,
+    pub headline: serde_json::Map<String, serde_json::Value>,
+    pub ssh: Vec<SshHostView>,
+    pub highlights: Vec<InventoryHighlight>,
+}
+
+/// Build the context payload: categories, headline metrics, SSH rows,
+/// inventory highlights, and all findings. Pure read (REQ-CLI-01).
+pub(crate) fn build_context(db: &Db, cfg: &Config, now: i64) -> StorageResult<ContextData> {
+    let categories = category_statuses(db, cfg, now)?;
+    let mut findings = diagnostics::evaluate(db, cfg, now);
     if let Some(cap) = host_capacity()
         && let Some(f) = host_capacity_finding(&cap, now)
     {
         findings.push(f);
     }
 
-    let sys_interval = interval_seconds(&cfg, Category::System);
-    let con_interval = interval_seconds(&cfg, Category::Connectivity);
-    let inv_interval = interval_seconds(&cfg, Category::Inventory);
+    let sys_interval = interval_seconds(cfg, Category::System);
+    let con_interval = interval_seconds(cfg, Category::Connectivity);
+    let inv_interval = interval_seconds(cfg, Category::Inventory);
 
     // Headline metrics: latest sample per metric on the host scope.
     let mut headline = serde_json::Map::new();
     for m in ["cpu.usage_pct", "memory.available_bytes", "memory.used_pct"] {
-        let entry = latest_metrics(&db, &[m], sys_interval, now)
-            .map_err(storage_failure)?
+        let entry = latest_metrics(db, &[m], sys_interval, now)?
             .into_iter()
             .next();
         headline.insert(
@@ -369,13 +381,9 @@ pub fn run_context(json: bool) -> AppResult<ExitCode> {
     }
 
     // Disk headline: the fullest known volume.
-    let disk_headline = match db
-        .latest_data_observation(Category::System, "local")
-        .map_err(storage_failure)?
-    {
+    let disk_headline = match db.latest_data_observation(Category::System, "local")? {
         Some(o) => db
-            .volume_snapshots(&o.observation_id)
-            .map_err(storage_failure)?
+            .volume_snapshots(&o.observation_id)?
             .iter()
             .filter_map(|v| {
                 let used_pct = match (v.total_bytes, v.used_bytes) {
@@ -405,24 +413,19 @@ pub fn run_context(json: bool) -> AppResult<ExitCode> {
     );
 
     // SSH summary: one row per configured host.
-    let ssh = ssh_views(&db, &cfg, con_interval, now, None).map_err(storage_failure)?;
+    let ssh = ssh_views(db, cfg, con_interval, now, None)?;
 
     // Inventory highlights: top entries per scan root.
     let inv_states = db
-        .all_collection_states()
-        .map_err(storage_failure)?
+        .all_collection_states()?
         .into_iter()
         .filter(|s| s.category == Category::Inventory)
         .collect::<Vec<_>>();
     let mut highlights = Vec::new();
     for st in &inv_states {
-        let obs = db
-            .latest_data_observation(Category::Inventory, &st.scope_key)
-            .map_err(storage_failure)?;
+        let obs = db.latest_data_observation(Category::Inventory, &st.scope_key)?;
         let Some(o) = obs else { continue };
-        let rows = db
-            .inventory_snapshots(&o.observation_id)
-            .map_err(storage_failure)?;
+        let rows = db.inventory_snapshots(&o.observation_id)?;
         let entries = rows
             .iter()
             .take(CONTEXT_INVENTORY_TOP)
@@ -469,6 +472,29 @@ pub fn run_context(json: bool) -> AppResult<ExitCode> {
         "inventory_highlights": highlights,
         "findings_by_severity": by_severity,
     });
+
+    Ok(ContextData {
+        data,
+        findings,
+        categories,
+        headline,
+        ssh,
+        highlights,
+    })
+}
+
+pub fn run_context(json: bool) -> AppResult<ExitCode> {
+    let (db, cfg, _dirs) = open_readonly()?;
+    let now = now_ms();
+    let ctx = build_context(&db, &cfg, now).map_err(storage_failure)?;
+    let ContextData {
+        data,
+        findings,
+        categories,
+        headline,
+        ssh,
+        highlights,
+    } = ctx;
 
     if json {
         return emit(json, &cfg, data, &findings, |_| {});
@@ -592,13 +618,13 @@ fn volume_view(v: &VolumeRow, obs: &ObservationRow, interval_s: u64, now: i64) -
 }
 
 #[derive(Serialize)]
-struct InventoryEntryView {
-    path: String,
-    category: String,
-    apparent_bytes: Option<i64>,
-    allocated_bytes: Option<i64>,
-    size_quality: Option<String>,
-    last_modified_at: Option<i64>,
+pub(crate) struct InventoryEntryView {
+    pub path: String,
+    pub category: String,
+    pub apparent_bytes: Option<i64>,
+    pub allocated_bytes: Option<i64>,
+    pub size_quality: Option<String>,
+    pub last_modified_at: Option<i64>,
 }
 
 #[derive(Serialize)]
@@ -1385,16 +1411,16 @@ pub fn run_ports(json: bool, args: &PortsArgs) -> AppResult<ExitCode> {
 // ------------------------------------------------------------------- ssh
 
 #[derive(Serialize)]
-struct SshHostView {
-    host: String,
+pub(crate) struct SshHostView {
+    pub host: String,
     /// REQ-CON-05 status class, or "never" when no probe exists yet.
-    status: String,
-    probe_kind: Option<String>,
-    duration_ms: Option<i64>,
-    consecutive_failures: i64,
-    next_probe_at: Option<i64>,
-    observed_at: Option<i64>,
-    freshness: Freshness,
+    pub status: String,
+    pub probe_kind: Option<String>,
+    pub duration_ms: Option<i64>,
+    pub consecutive_failures: i64,
+    pub next_probe_at: Option<i64>,
+    pub observed_at: Option<i64>,
+    pub freshness: Freshness,
 }
 
 /// SSH host views for every configured host (deduplicated), optionally

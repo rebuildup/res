@@ -10,6 +10,7 @@ pub mod inventory;
 pub mod lifecycle;
 pub mod output;
 pub mod paths;
+pub mod plugin;
 pub mod runtime;
 pub mod scheduler;
 pub mod storage;

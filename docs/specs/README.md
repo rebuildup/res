@@ -25,3 +25,4 @@ Contract files are created by the implementation Issues derived in Issue #3.
 | `context.md` | `res context` agent-facing summary: data vs. instructions, payload shape, sanitization | #15 |
 | `scheduler.md` | OS scheduler registration: Windows task + hidden wrapper, systemd user timer, idempotency, failure isolation | #16 |
 | `lifecycle.md` | `setup`/`doctor`/`uninstall` steps, doctor check table, data-retention defaults | #16 |
+| `plugin.md` | `res hook` runtime adapter: events, budgets, dedup state/GC, fail-open | #17 |
