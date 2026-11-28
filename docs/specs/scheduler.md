@@ -57,12 +57,24 @@ other tasks, timers, or user settings (REQ-OPS-03).
 - `unregister`: `disable --now` the timer, remove both unit files,
   `daemon-reload`.
 
-## macOS
+## macOS: launchd user agent
 
-Structure only: `Scheduler::Unsupported("launchd integration not
-implemented")`. `setup` still completes local initialization and reports
-the scheduler step as failed/unsupported; `doctor` reports the check as
-`unknown`. A launchd adapter is a later Work Unit.
+- A per-user LaunchAgent plist is written to
+  `~/Library/LaunchAgents/res-collect.plist` with `Label=res-collect`,
+  `ProgramArguments=[<exe>, collect]`, `StartInterval=60`,
+  `RunAtLoad=false`, and stdout/stderr appended to
+  `<data-dir>/scheduler.log`. `PATH` is pinned to the standard macOS
+  locations plus Homebrew prefixes so `ssh`/`lsof`/`netstat` resolve.
+- Register: `launchctl bootout gui/<uid>/res-collect` (best-effort,
+  idempotency) → `launchctl bootstrap gui/<uid> <plist>`; on older
+  macOS without `bootstrap`, falls back to `launchctl load -w`.
+  `gui/<uid>` targets the logged-in user's session — no daemon, no
+  elevation (REQ-COL-01/07).
+- `is_registered`: `launchctl print gui/<uid>/res-collect` exit status.
+- `unregister`: `launchctl bootout` plus removal of the plist file.
+- Agents run only while the user is logged in; collection gaps during
+  logout are recorded as missing observations, matching the
+  no-resident-service boundary.
 
 ## Failure isolation (REQ-SEC-04)
 

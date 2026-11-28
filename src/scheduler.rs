@@ -28,6 +28,8 @@ pub enum Scheduler {
     WindowsTask,
     /// `systemd --user` timer (Linux and WSL with systemd).
     SystemdUserTimer,
+    /// macOS launchd user agent (`~/Library/LaunchAgents`).
+    Launchd,
     /// Platform recognized but integration not implemented.
     Unsupported(&'static str),
 }
@@ -44,7 +46,7 @@ pub fn detect() -> Scheduler {
     }
     #[cfg(target_os = "macos")]
     {
-        Scheduler::Unsupported("launchd integration not implemented")
+        Scheduler::Launchd
     }
 }
 
@@ -54,6 +56,7 @@ impl Scheduler {
         match self {
             Self::WindowsTask => "windows-task-scheduler",
             Self::SystemdUserTimer => "systemd-user-timer",
+            Self::Launchd => "launchd-user-agent",
             Self::Unsupported(_) => "unsupported",
         }
     }
@@ -64,6 +67,7 @@ impl Scheduler {
         match self {
             Self::WindowsTask => windows::is_registered(),
             Self::SystemdUserTimer => systemd::is_registered(dirs),
+            Self::Launchd => launchd::is_registered(dirs),
             Self::Unsupported(reason) => Err((*reason).to_string()),
         }
     }
@@ -75,6 +79,7 @@ impl Scheduler {
         match self {
             Self::WindowsTask => windows::register(dirs),
             Self::SystemdUserTimer => systemd::register(dirs),
+            Self::Launchd => launchd::register(dirs),
             Self::Unsupported(reason) => Err((*reason).to_string()),
         }
     }
@@ -85,6 +90,7 @@ impl Scheduler {
         match self {
             Self::WindowsTask => windows::unregister(dirs),
             Self::SystemdUserTimer => systemd::unregister(dirs),
+            Self::Launchd => launchd::unregister(dirs),
             Self::Unsupported(reason) => Err((*reason).to_string()),
         }
     }
@@ -322,6 +328,149 @@ mod systemd {
             format!("systemd timer '{REGISTRATION_NAME}.timer' disabled and removed")
         } else {
             "no res timer registered".to_string()
+        })
+    }
+}
+
+// ------------------------------------------------------------- launchd
+
+mod launchd {
+    use std::path::Path;
+
+    use super::*;
+
+    /// launchd label / plist name. Kept identical to the other
+    /// schedulers' `res-collect` registration name (scheduler.md).
+    const LABEL: &str = "res-collect";
+
+    fn home_dir() -> Result<PathBuf, String> {
+        std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .ok_or_else(|| "HOME is not set".to_string())
+    }
+
+    fn plist_path() -> Result<PathBuf, String> {
+        Ok(home_dir()?
+            .join("Library")
+            .join("LaunchAgents")
+            .join(format!("{LABEL}.plist")))
+    }
+
+    /// `gui/<uid>` domain for the logged-in user session.
+    fn domain() -> Result<String, String> {
+        let out = Command::new("id")
+            .arg("-u")
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+            .map_err(|e| format!("id: {e}"))?;
+        if !out.status.success() {
+            return Err(format!("id -u exited with {}", out.status));
+        }
+        let uid = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if uid.is_empty() {
+            return Err("id -u returned empty".to_string());
+        }
+        Ok(format!("gui/{uid}"))
+    }
+
+    fn launchctl(args: &[String]) -> Result<(), String> {
+        run_ok("launchctl", args)
+    }
+
+    /// Minimal XML escaping for paths embedded in the plist.
+    fn xml_escape(s: &str) -> String {
+        s.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+            .replace('"', "&quot;")
+    }
+
+    fn plist_xml(exe: &Path, log: &Path) -> String {
+        format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+             <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+             <plist version=\"1.0\">\n<dict>\n\
+             \x20 <key>Label</key><string>{LABEL}</string>\n\
+             \x20 <key>ProgramArguments</key>\n\
+             \x20 <array>\n\
+             \x20  <string>{exe}</string>\n\
+             \x20  <string>collect</string>\n\
+             \x20 </array>\n\
+             \x20 <key>StartInterval</key><integer>60</integer>\n\
+             \x20 <key>RunAtLoad</key><false/>\n\
+             \x20 <key>StandardOutPath</key><string>{log}</string>\n\
+             \x20 <key>StandardErrorPath</key><string>{log}</string>\n\
+             \x20 <key>EnvironmentVariables</key>\n\
+             \x20 <dict>\n\
+             \x20  <key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>\n\
+             \x20 </dict>\n\
+             </dict>\n</plist>\n",
+            exe = xml_escape(&exe.to_string_lossy()),
+            log = xml_escape(&log.to_string_lossy()),
+        )
+    }
+
+    pub fn is_registered(_dirs: &ResDirs) -> Result<bool, String> {
+        let domain = domain()?;
+        let status = Command::new("launchctl")
+            .args(["print", &format!("{domain}/{LABEL}")])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map_err(|e| format!("launchctl not available: {e}"))?;
+        Ok(status.success())
+    }
+
+    pub fn register(dirs: &ResDirs) -> Result<String, String> {
+        let domain = domain()?;
+        let plist = plist_path()?;
+        if let Some(parent) = plist.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("create {}: {e}", parent.display()))?;
+        }
+        std::fs::create_dir_all(&dirs.data_dir).map_err(|e| format!("create data dir: {e}"))?;
+        let log = dirs.data_dir.join("scheduler.log");
+        let exe = current_exe()?;
+        std::fs::write(&plist, plist_xml(&exe, &log))
+            .map_err(|e| format!("write {}: {e}", plist.display()))?;
+
+        // Idempotent: drop any prior registration before bootstrapping.
+        let _ = launchctl(&["bootout".into(), format!("{domain}/{LABEL}")]);
+        let boot = launchctl(&[
+            "bootstrap".into(),
+            domain.clone(),
+            plist.to_string_lossy().into_owned(),
+        ]);
+        if boot.is_err() {
+            // Older macOS without `bootstrap`: legacy load -w path.
+            launchctl(&[
+                "load".into(),
+                "-w".into(),
+                plist.to_string_lossy().into_owned(),
+            ])?;
+        }
+        Ok(format!(
+            "launchd agent '{LABEL}' registered in {domain} (every 60s)"
+        ))
+    }
+
+    pub fn unregister(dirs: &ResDirs) -> Result<String, String> {
+        let was = is_registered(dirs).unwrap_or(false);
+        if was {
+            let domain = domain()?;
+            let _ = launchctl(&["bootout".into(), format!("{domain}/{LABEL}")]);
+        }
+        if let Ok(p) = plist_path()
+            && p.exists()
+        {
+            let _ = std::fs::remove_file(&p);
+        }
+        Ok(if was {
+            format!("launchd agent '{LABEL}' removed")
+        } else {
+            "no res launchd agent registered".to_string()
         })
     }
 }

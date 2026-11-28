@@ -9,9 +9,11 @@ use std::time::Instant;
 
 pub mod collector;
 
+#[cfg(target_os = "macos")]
+mod darwin;
 #[cfg(target_os = "linux")]
 mod linux;
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 mod unsupported;
 #[cfg(windows)]
 mod windows;
@@ -70,11 +72,15 @@ pub fn probe(deadline: Instant) -> SystemSnapshot {
     {
         linux::probe(deadline)
     }
+    #[cfg(target_os = "macos")]
+    {
+        darwin::probe(deadline)
+    }
     #[cfg(windows)]
     {
         windows::probe(deadline)
     }
-    #[cfg(not(any(target_os = "linux", windows)))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
         let _ = deadline;
         unsupported::probe()
