@@ -8,19 +8,19 @@ committed under this directory.
 ## Scope
 
 Derived from the implementation plan's Phase 0 and the third-party review's
-added failure modes (review document pending upload — failure-mode items are
-marked `pending-input` until then):
+added failure modes (canonical spec: `docs/requirements/spec.md`, review
+dispositions: `docs/requirements/review/`):
 
 | ID | Question | Status |
 | --- | --- | --- |
-| P0-01 | SQLite concurrent access, WAL behavior, and disk-full behavior with the intended driver/settings | see `P0-01-sqlite.md` |
-| P0-02 | OS-specific measurement means on Windows (perf counters / PDH) and WSL2 (procfs) | see `P0-02-os-metrics.md` |
-| P0-03 | Windows/WSL interop boundaries for a single `res` invocation | see `P0-03-wsl-interop.md` |
-| P0-04 | Scheduler options (Task Scheduler vs WSL cron/systemd) for periodic collection | see `P0-04-scheduler.md` |
-| P0-05 | Existing agent runtimes' hook capabilities (Claude Code, Codex, OpenCode, Devin) | see `P0-05-agent-hooks.md` |
-| P0-06 | Storage scanning cost/behavior on realistic trees | see `P0-06-storage-scan.md` |
-| P0-07 | Cumulative execution cost of the intended collection loop | see `P0-07-cumulative-cost.md` |
-| P0-08 | Review-added failure modes | pending-input |
+| P0-01 | SQLite concurrent access, WAL behavior, and disk-full behavior with the intended driver/settings | done — `P0-01-sqlite.md` |
+| P0-02 | OS-specific measurement means on Windows (perf counters / PDH) and WSL2 (procfs) | done — `P0-02-os-metrics.md` |
+| P0-03 | Windows/WSL interop boundaries for a single `res` invocation | done — `P0-03-wsl-interop.md` |
+| P0-04 | Scheduler options (Task Scheduler vs WSL cron/systemd) for periodic collection | done — `P0-04-scheduler.md` |
+| P0-05 | Existing agent runtimes' hook capabilities (Claude Code, Codex, OpenCode, Devin) | done — `P0-05-agent-hooks.md` |
+| P0-06 | Storage scanning cost/behavior on realistic trees | done — `P0-06-storage-scan.md` |
+| P0-07 | Cumulative execution cost of the intended collection loop | done — `P0-07-cumulative-cost.md` |
+| P0-08 | Review-added failure modes | done — `P0-08-review-failure-modes.md` |
 
 Rules:
 
