@@ -1,0 +1,10 @@
+{"probe":"sqlite","key":"journal_mode_after_set","value":"wal"}
+{"probe":"sqlite","key":"synchronous_default","value":2}
+{"probe":"sqlite","key":"wal_autocheckpoint_default","value":1000}
+{"probe":"sqlite","key":"bulk_insert_2000_rows_ms","value":7.8242}
+{"probe":"sqlite","key":"interleaved_rw_500_rounds","value":{"elapsed_ms":1528.7183,"read_err":0,"read_ok":500}}
+{"probe":"sqlite","key":"cross_process_contention","value":{"child_exit":0,"elapsed_ms":2117.4799000000003,"parent_busy_errors":0,"parent_insert_ok":300,"parent_other_errors":0}}
+{"probe":"sqlite","key":"disk_full_via_max_page_count","value":{"first_error":"SqliteFailure(Error { code: DiskFull, extended_code: 13 }, Some(\"database or disk is full\")) code=Some(DiskFull)","max_page_count":200,"page_count_before_cap":2,"page_size":4096,"rows_inserted_before_full":198}}
+{"probe":"sqlite","key":"post_full_read_consistency","value":{"count_readable":198,"integrity":"ok"}}
+{"probe":"sqlite","key":"post_full_recovery","value":{"insert_after_cap_raise_ok":true,"insert_error":null,"max_page_count_after_raise":100000,"page_count_after":201}}
+{"probe":"sqlite","key":"wal_file_present","value":{"shm_exists":true,"wal_exists":true}}

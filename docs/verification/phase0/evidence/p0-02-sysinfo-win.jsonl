@@ -1,0 +1,6 @@
+{"probe":"sysinfo","key":"crate_version","value":"0.1.0"}
+{"probe":"sysinfo","key":"sample_0","value":{"cpus":20,"disk_avail_bytes":300898754560,"disk_total_bytes":1510390886400,"elapsed_us":315.1,"global_cpu_usage_pct":35.95494842529297,"mem_total_bytes":34078433280,"mem_used_bytes":24070549504}}
+{"probe":"sysinfo","key":"sample_1","value":{"cpus":20,"disk_avail_bytes":300898754560,"disk_total_bytes":1510390886400,"elapsed_us":429.0,"global_cpu_usage_pct":19.030418395996094,"mem_total_bytes":34078433280,"mem_used_bytes":24096927744}}
+{"probe":"sysinfo","key":"sample_2","value":{"cpus":20,"disk_avail_bytes":300898754560,"disk_total_bytes":1510390886400,"elapsed_us":486.3,"global_cpu_usage_pct":19.931724548339844,"mem_total_bytes":34078433280,"mem_used_bytes":24098672640}}
+{"probe":"sysinfo","key":"sample_3","value":{"cpus":20,"disk_avail_bytes":300898754560,"disk_total_bytes":1510390886400,"elapsed_us":462.40000000000003,"global_cpu_usage_pct":25.361984252929688,"mem_total_bytes":34078433280,"mem_used_bytes":24085991424}}
+{"probe":"sysinfo","key":"sample_4","value":{"cpus":20,"disk_avail_bytes":300898754560,"disk_total_bytes":1510390886400,"elapsed_us":458.3,"global_cpu_usage_pct":25.677627563476562,"mem_total_bytes":34078433280,"mem_used_bytes":24085762048}}

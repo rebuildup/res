@@ -1,0 +1,2 @@
+{"probe":"counter-cost","key":"get_counter_single_sample","value":{"elapsed_ms":1864.4412,"status":0,"stderr":"","stdout":"9.27587660845702"}}
+{"probe":"counter-cost","key":"in_process_loop_baseline","value":{"elapsed_us":2.2,"iters":20}}
