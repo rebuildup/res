@@ -5,7 +5,7 @@ implementation contracts, acceptance conditions, and GitHub Issues.
 One row per requirement; IDs are stable — do not renumber.
 
 - 設計参照: `spec.md` の章・入力資料の章番号、または `docs/adr/`。
-- 契約 (`docs/specs/`): 実装契約ファイルは各実装 Issue で作成する。現存: `cli.md`・`configuration.md`（Issue #6）、`storage.md`（Issue #7）。
+- 契約 (`docs/specs/`): 実装契約ファイルは各実装 Issue で作成する。現存: `cli.md`・`configuration.md`（Issue #6）、`storage.md`（Issue #7）、`collector.md`・`refresh.md`（Issue #8）。
 - 受入条件: `spec.md` 第 10 章の `AT-xx`。
 - Issue: Work Unit Issue（#6〜#19、Issue #3 で登録・依存関係設定済み）への割当。複数 Issue に跨る要求は主担当を先に記す。
 
@@ -16,8 +16,8 @@ One row per requirement; IDs are stable — do not renumber.
 | REQ ID | Summary | Design / ADR | Contract (`docs/specs/`) | Acceptance | Issue | Status |
 | --- | --- | --- | --- | --- | --- | --- |
 | REQ-PRN-01 | Local source of truth | spec §1.2, in §3.2 | docs/specs/storage.md | AT-30 | #7 | spec 定義済み |
-| REQ-PRN-02 | Collect once, query many | spec §1.2, in §3.2 | — | AT-01, AT-02, AT-03 | #8 | spec 定義済み |
-| REQ-PRN-03 | Agent-independent collection | spec §1.2, in §3.2 | — | AT-01, AT-02 | #8 | spec 定義済み |
+| REQ-PRN-02 | Collect once, query many | spec §1.2, in §3.2 | docs/specs/collector.md | AT-01, AT-02, AT-03 | #8 | spec 定義済み |
+| REQ-PRN-03 | Agent-independent collection | spec §1.2, in §3.2 | docs/specs/collector.md | AT-01, AT-02 | #8 | spec 定義済み |
 | REQ-PRN-04 | Proactive notification | spec §1.2, in §3.2 | — | AT-18 | #17 | spec 定義済み |
 | REQ-PRN-05 | Non-invasive integration | spec §1.2, spec §9.2, in §3.2/§39 | — | AT-26, AT-28 | #6, #19 | spec 定義済み |
 | REQ-PRN-06 | Problem-oriented utility | spec §1.2, spec §5.3, in §3.2/§23 | — | AT-11 | #15 | spec 定義済み |
@@ -39,13 +39,13 @@ One row per requirement; IDs are stable — do not renumber.
 | REQ-DATA-14 | 保持方針・時系列対象限定 | spec §3.5, in §13 | — | AT-22 | #10 | spec 定義済み |
 | REQ-DATA-15 | 容量予算 16/32 MiB・ログ/一時ファイル制限 | spec §3.5, in §13 | — | AT-30 | #10 | spec 定義済み |
 | REQ-DATA-16 | 保持管理・VACUUM 禁止・容量逼迫フェイルセーフ | spec §3.5, in §13, R3 | — | AT-22, AT-24 | #10 | spec 定義済み |
-| REQ-COL-01 | OS スケジューラー起動・エージェント非依存 | spec §4.2, in §14 | — | AT-01 | #8, #16 | spec 定義済み |
-| REQ-COL-02 | 参照の副作用なし・SWR 不採用 | spec §4.2, in §14 | — | AT-02 | #8 | spec 定義済み |
-| REQ-COL-03 | 明示 refresh・重複防止・最小間隔 | spec §4.2, in §14 | — | AT-07, AT-32 | #8 | spec 定義済み |
-| REQ-COL-04 | カテゴリ別 Collector 排他 | spec §4.2, in §14 | — | AT-07 | #8 | spec 定義済み |
-| REQ-COL-05 | 計測回数のエージェント数非依存 | spec §4.2, in §14 | — | AT-03, AT-30 | #8 | spec 定義済み |
-| REQ-COL-06 | スリープ/復帰時の欠落扱い | spec §4.2, in §14 | — | — | #8 | spec 定義済み |
-| REQ-COL-07 | スケジューリング負荷・常駐サービス不要 | spec §4.2, in §14 | — | AT-30 | #8 | spec 定義済み |
+| REQ-COL-01 | OS スケジューラー起動・エージェント非依存 | spec §4.2, in §14 | docs/specs/collector.md | AT-01 | #8, #16 | spec 定義済み |
+| REQ-COL-02 | 参照の副作用なし・SWR 不採用 | spec §4.2, in §14 | docs/specs/collector.md | AT-02 | #8 | spec 定義済み |
+| REQ-COL-03 | 明示 refresh・重複防止・最小間隔 | spec §4.2, in §14 | docs/specs/collector.md | AT-07, AT-32 | #8 | spec 定義済み |
+| REQ-COL-04 | カテゴリ別 Collector 排他 | spec §4.2, in §14 | docs/specs/collector.md | AT-07 | #8 | spec 定義済み |
+| REQ-COL-05 | 計測回数のエージェント数非依存 | spec §4.2, in §14 | docs/specs/collector.md | AT-03, AT-30 | #8 | spec 定義済み |
+| REQ-COL-06 | スリープ/復帰時の欠落扱い | spec §4.2, in §14 | docs/specs/collector.md | — | #8 | spec 定義済み |
+| REQ-COL-07 | スケジューリング負荷・常駐サービス不要 | spec §4.2, in §14 | docs/specs/collector.md | AT-30 | #8 | spec 定義済み |
 | REQ-SYS-01 | ストレージ観測対象と範囲 | spec §4.3, in §15 | — | AT-13 | #9 | spec 定義済み |
 | REQ-SYS-02 | CPU 観測・カウンター差分 | spec §4.3, in §15 | — | AT-10, AT-13 | #9 | spec 定義済み |
 | REQ-SYS-03 | メモリ観測・OS 別意味区別 | spec §4.3, in §15 | — | AT-10, AT-13 | #9 | spec 定義済み |
@@ -80,7 +80,7 @@ One row per requirement; IDs are stable — do not renumber.
 | REQ-DIA-05 | 事実と候補の区別 | spec §5.1, in §20 | — | AT-11 | #9, #15 | spec 定義済み |
 | REQ-CLI-01 | 読み取り系の非計測・非変更 | spec §5.2, in §21.3 | — | AT-02, AT-21 | #9 | spec 定義済み |
 | REQ-CLI-02 | 共通オプション・コマンド別引数 | spec §5.2, in §21.4 | — | AT-13, AT-14 | #9, #11, #12, #13 | spec 定義済み |
-| REQ-CLI-03 | refresh の対象・重複防止・`--force` なし | spec §5.2, in §21.5 | — | AT-07, AT-32 | #8 | spec 定義済み |
+| REQ-CLI-03 | refresh の対象・重複防止・`--force` なし | spec §5.2, in §21.5 | docs/specs/refresh.md | AT-07, AT-32 | #8 | spec 定義済み |
 | REQ-CLI-04 | 終了コード契約 | spec §5.2, in §21.6 | docs/specs/cli.md | AT-32 | #6 | spec 定義済み |
 | REQ-CLI-05 | 出力経路・JSON 純粋性・refresh `action` | spec §5.2, in §21.7/§22, R6 | docs/specs/cli.md | AT-32 | #6, #8 | spec 定義済み |
 | REQ-CLI-06 | JSON エンベロープ・公開契約・スキーマ版 | spec §5.2, in §22 | docs/specs/cli.md | AT-03 | #6, #15 | spec 定義済み |
