@@ -344,6 +344,18 @@ impl SampleStats {
     }
 }
 
+/// Read model of a `storage_inventory` row.
+#[derive(Clone, Debug, Default)]
+pub struct InventoryRow {
+    pub root_key: String,
+    pub path: String,
+    pub category: String,
+    pub apparent_bytes: Option<i64>,
+    pub allocated_bytes: Option<i64>,
+    pub size_quality: Option<String>,
+    pub last_modified_at: Option<i64>,
+}
+
 /// Read model of a `volume_snapshot` row.
 #[derive(Clone, Debug)]
 pub struct VolumeRow {

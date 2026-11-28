@@ -9,14 +9,16 @@ exit codes (this file does not repeat them).
 | Command | Data |
 | --- | --- |
 | `res status` | per-category freshness/last outcome/timestamps + all findings |
-| `res disk [--top N] [--volume X] [--since D]` | latest volume snapshot + optional per-volume `storage.available_bytes` stats |
+| `res disk [--top N] [--volume X] [--since D]` | latest volume snapshot + per-root storage-inventory top-N + optional per-volume `storage.available_bytes` stats |
 | `res cpu [--since D]` | latest `cpu.*` metrics + optional stats |
 | `res memory [--since D]` | latest `memory.*` metrics + optional stats |
 
 All accept `--json`. `--since` accepts the shared duration syntax.
-`--volume` is a substring match on mount point or volume key. `--top`
-limits displayed volume rows (the full storage-inventory top-N semantics
-arrive with the inventory collector, #12).
+`--volume` is a substring match on mount point, volume key, or inventory
+root key. `--top` limits displayed inventory entries per root (default
+10; contract: `inventory-collector.md`). Inventory rows come from each
+root scope's latest *data* observation and carry outcome + scan
+completeness — partial scans are shown as partial (AT-12).
 
 ## Read purity (REQ-CLI-01)
 

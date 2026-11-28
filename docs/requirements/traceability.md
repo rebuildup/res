@@ -5,7 +5,7 @@ implementation contracts, acceptance conditions, and GitHub Issues.
 One row per requirement; IDs are stable — do not renumber.
 
 - 設計参照: `spec.md` の章・入力資料の章番号、または `docs/adr/`。
-- 契約 (`docs/specs/`): 実装契約ファイルは各実装 Issue で作成する。現存: `cli.md`・`configuration.md`（Issue #6）、`storage.md`（Issue #7）、`collector.md`・`refresh.md`（Issue #8）、`system-collector.md`・`read-queries.md`・`diagnostics.md`（Issue #9）、`retention.md`（Issue #10）、`runtime-collector.md`（Issue #11）。
+- 契約 (`docs/specs/`): 実装契約ファイルは各実装 Issue で作成する。現存: `cli.md`・`configuration.md`（Issue #6）、`storage.md`（Issue #7）、`collector.md`・`refresh.md`（Issue #8）、`system-collector.md`・`read-queries.md`・`diagnostics.md`（Issue #9）、`retention.md`（Issue #10）、`runtime-collector.md`（Issue #11）、`inventory-collector.md`（Issue #12）。
 - 受入条件: `spec.md` 第 10 章の `AT-xx`。
 - Issue: Work Unit Issue（#6〜#19、Issue #3 で登録・依存関係設定済み）への割当。複数 Issue に跨る要求は主担当を先に記す。
 
@@ -54,13 +54,13 @@ One row per requirement; IDs are stable — do not renumber.
 | REQ-RUN-02 | プロセス診断の問い合わせ | spec §4.4, in §16 | docs/specs/runtime-collector.md | — | #11 | spec 定義済み |
 | REQ-RUN-03 | ポート観測・所有者確認 | spec §4.4, in §16 | docs/specs/runtime-collector.md | AT-14 | #11 | spec 定義済み |
 | REQ-RUN-04 | NIC 観測・転送量差分・重複集計禁止 | spec §4.4, in §16 | docs/specs/runtime-collector.md | AT-10 | #11 | spec 定義済み |
-| REQ-INV-01 | 走査対象の限定 | spec §4.5, in §17 | — | AT-11 | #12 | spec 定義済み |
-| REQ-INV-02 | 具体的結果の必須出力・件数上限 | spec §4.5, in §17 | — | AT-11 | #12 | spec 定義済み |
-| REQ-INV-03 | 重複計上防止・サイズ精度 | spec §4.5, in §17 | — | AT-11 | #12 | spec 定義済み |
-| REQ-INV-04 | 決定論的分類 | spec §4.5, in §17 | — | AT-11 | #12 | spec 定義済み |
-| REQ-INV-05 | 走査負荷制限・部分結果の非公開 | spec §4.5, in §17 | — | AT-12 | #12 | spec 定義済み |
-| REQ-INV-06 | 差分利用と完全再計測 | spec §4.5, in §17 | — | — | #12 | spec 定義済み |
-| REQ-INV-07 | 改善候補の提示と断定禁止 | spec §4.5, in §17 | — | AT-11 | #12 | spec 定義済み |
+| REQ-INV-01 | 走査対象の限定 | spec §4.5, in §17 | docs/specs/inventory-collector.md | AT-11 | #12 | spec 定義済み |
+| REQ-INV-02 | 具体的結果の必須出力・件数上限 | spec §4.5, in §17 | docs/specs/inventory-collector.md | AT-11 | #12 | spec 定義済み |
+| REQ-INV-03 | 重複計上防止・サイズ精度 | spec §4.5, in §17 | docs/specs/inventory-collector.md | AT-11 | #12 | spec 定義済み |
+| REQ-INV-04 | 決定論的分類 | spec §4.5, in §17 | docs/specs/inventory-collector.md | AT-11 | #12 | spec 定義済み |
+| REQ-INV-05 | 走査負荷制限・部分結果の非公開 | spec §4.5, in §17 | docs/specs/inventory-collector.md | AT-12 | #12 | spec 定義済み |
+| REQ-INV-06 | 差分利用と完全再計測 | spec §4.5, in §17 | docs/specs/inventory-collector.md | — | #12 | spec 定義済み |
+| REQ-INV-07 | 改善候補の提示と断定禁止 | spec §4.5, in §17 | docs/specs/inventory-collector.md | AT-11 | #12 | spec 定義済み |
 | REQ-CON-01 | 設定済み SSH ホストのみ | spec §4.6, in §18 | — | AT-15 | #13 | spec 定義済み |
 | REQ-CON-02 | OpenSSH 利用・`ssh -G` は試験でない | spec §4.6, in §18 | — | AT-15 | #13 | spec 定義済み |
 | REQ-CON-03 | プローブの非対話オプション・引数配列実行 | spec §4.6, in §18 | — | AT-15, AT-16 | #13 | spec 定義済み |

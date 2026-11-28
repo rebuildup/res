@@ -404,6 +404,14 @@ pub fn run_command(
                 trigger,
                 crate::runtime::collector::observe_runtime,
             ),
+            Category::Inventory => run_category(
+                &mut db,
+                &dirs.locks_dir(),
+                &cfg,
+                cat,
+                trigger,
+                crate::inventory::collector::observe_inventory,
+            ),
             _ => {
                 let sched = schedule(&cfg, cat);
                 if !sched.enabled {

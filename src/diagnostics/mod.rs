@@ -73,10 +73,13 @@ pub const CODES: &[&str] = &[
     "DISK_LOW",
     "DISK_CRITICAL",
     "DISK_DECLINING",
+    "LARGE_BUILD_ARTIFACTS",
+    "LARGE_CACHE",
     "MEMORY_LOW",
     "CPU_SUSTAINED_HIGH",
     "DATA_STALE",
     "COLLECTION_FAILED",
+    "INVENTORY_INCOMPLETE",
 ];
 
 const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
@@ -102,6 +105,7 @@ pub fn evaluate(db: &Db, cfg: &Config, now_ms: i64) -> Vec<Finding> {
     let mut out = Vec::new();
     let _ = collection_rules(db, cfg, now_ms, &mut out);
     let _ = system_rules(db, cfg, now_ms, &mut out);
+    let _ = inventory_rules(db, cfg, now_ms, &mut out);
     out.sort_by(|a, b| {
         b.severity
             .partial_cmp(&a.severity)
@@ -408,10 +412,123 @@ fn latest_sample(db: &Db, metric: &str) -> StorageResult<Option<SamplePoint>> {
         .next())
 }
 
+// ------------------------------------------------------------- inventory
+
+/// An inventory entry at or above this size is a "large" review
+/// candidate. Observation-only hint (REQ-INV-07): never a deletion
+/// verdict.
+const LARGE_ENTRY_BYTES: i64 = 1024 * 1024 * 1024; // 1 GiB
+/// How many example paths a LARGE_* finding carries in evidence.
+const LARGE_EVIDENCE_PATHS: usize = 5;
+
+/// Inventory rules (REQ-INV-02/05/07, REQ-DIA-03): evaluated against the
+/// latest *data* observation of every configured inventory scope.
+fn inventory_rules(
+    db: &Db,
+    cfg: &Config,
+    now_ms: i64,
+    out: &mut Vec<Finding>,
+) -> StorageResult<()> {
+    let states = db.all_collection_states()?;
+    for st in states.iter().filter(|s| s.category == Category::Inventory) {
+        // "local" is the synthetic no-roots-configured batch, not a scan.
+        if st.scope_key == "local" {
+            continue;
+        }
+        let Some(obs) = db.latest_data_observation(Category::Inventory, &st.scope_key)? else {
+            continue;
+        };
+        let freshness = classify(
+            Some(obs.finished_at),
+            cfg.collection.inventory.interval_seconds,
+            now_ms,
+        );
+        let samples = db.samples_of_observation(&obs.observation_id)?;
+        let scan_complete = samples
+            .iter()
+            .find(|s| s.metric == "inventory.scan.complete" && s.value.is_some())
+            .and_then(|s| s.value);
+        let complete = scan_complete == Some(1.0);
+
+        // INVENTORY_INCOMPLETE: partial outcome or an explicit
+        // scan-complete=0 marker (deadline, unreadable entries, budget).
+        if obs.outcome == Outcome::Partial || !complete {
+            let stats = |m: &str| samples.iter().find(|s| s.metric == m).and_then(|s| s.value);
+            out.push(Finding::new(
+                "INVENTORY_INCOMPLETE",
+                Severity::Warning,
+                &st.scope_key,
+                obs.finished_at,
+                freshness,
+                serde_json::json!({
+                    "outcome": obs.outcome.as_str(),
+                    "error_code": obs.error_code,
+                    "scan_complete": scan_complete,
+                    "entries_seen": stats("inventory.scan.entries_seen"),
+                    "errors": stats("inventory.scan.errors"),
+                    "timed_out": stats("inventory.scan.timed_out"),
+                }),
+                format!("inventory scan of {} is incomplete", st.scope_key),
+                Some(format!("res disk --volume {}", st.scope_key)),
+            ));
+        }
+
+        // LARGE_BUILD_ARTIFACTS / LARGE_CACHE: review candidates only —
+        // observed size is not reclaimable space and says nothing about
+        // whether the content is still needed (REQ-INV-03/07).
+        let entries = db.inventory_snapshots(&obs.observation_id)?;
+        for (code, pred, label) in [
+            (
+                "LARGE_BUILD_ARTIFACTS",
+                "rust-build-artifact",
+                "build artifacts",
+            ),
+            ("LARGE_CACHE", "package-cache", "package caches"),
+        ] {
+            let hits: Vec<&crate::storage::InventoryRow> = entries
+                .iter()
+                .filter(|e| {
+                    e.category == pred && e.apparent_bytes.unwrap_or(0) >= LARGE_ENTRY_BYTES
+                })
+                .collect();
+            if hits.is_empty() {
+                continue;
+            }
+            let total: i64 = hits.iter().filter_map(|e| e.apparent_bytes).sum();
+            out.push(Finding::new(
+                code,
+                Severity::Info,
+                &st.scope_key,
+                obs.finished_at,
+                freshness,
+                serde_json::json!({
+                    "category": pred,
+                    "entry_count": hits.len(),
+                    "apparent_bytes_total": total,
+                    "top_paths": hits.iter().take(LARGE_EVIDENCE_PATHS)
+                        .map(|e| serde_json::json!({
+                            "path": e.path,
+                            "apparent_bytes": e.apparent_bytes,
+                        }))
+                        .collect::<Vec<_>>(),
+                }),
+                format!(
+                    "{} under {} total {:.1} GiB — review candidates, not deletion verdicts",
+                    label,
+                    st.scope_key,
+                    total as f64 / (1024.0 * 1024.0 * 1024.0)
+                ),
+                Some(format!("res disk --volume {}", st.scope_key)),
+            ));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::storage::{Observation, ObservationBatch, Sample};
+    use crate::storage::{InventoryEntry, Observation, ObservationBatch, Sample};
     use std::path::PathBuf;
 
     fn tmpdir() -> PathBuf {
@@ -575,5 +692,126 @@ mod tests {
         let findings = evaluate(&db, &cfg, now);
         assert!(findings.iter().any(|f| f.code == "COLLECTION_FAILED"));
         assert!(findings.iter().any(|f| f.code == "DATA_STALE"));
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn commit_inventory(
+        db: &mut Db,
+        id: &str,
+        scope: &str,
+        started: i64,
+        finished: i64,
+        outcome: Outcome,
+        entries: Vec<InventoryEntry>,
+        scan_complete: Option<f64>,
+    ) {
+        let mut samples = Vec::new();
+        if let Some(v) = scan_complete {
+            samples.push(Sample {
+                metric: "inventory.scan.complete".to_string(),
+                resource_key: scope.to_string(),
+                observed_at: finished,
+                value: Some(v),
+                unit: Some("flag".to_string()),
+                quality: None,
+            });
+        }
+        db.commit_batch(&ObservationBatch {
+            observation: Observation {
+                observation_id: id.to_string(),
+                category: Category::Inventory,
+                scope_key: scope.to_string(),
+                started_at: started,
+                finished_at: finished,
+                outcome,
+                error_code: None,
+                duration_ms: finished - started,
+            },
+            samples,
+            inventory: entries,
+            ..Default::default()
+        })
+        .unwrap();
+    }
+
+    fn inv_entry(category: &str, bytes: i64) -> InventoryEntry {
+        InventoryEntry {
+            root_key: "/scan/root".to_string(),
+            path: format!("/scan/root/{category}"),
+            category: category.to_string(),
+            apparent_bytes: Some(bytes),
+            allocated_bytes: None,
+            size_quality: Some("estimated".to_string()),
+            last_modified_at: None,
+        }
+    }
+
+    #[test]
+    fn large_build_artifacts_and_cache_fire() {
+        let dir = tmpdir();
+        let mut db = Db::open_writer(&dir.join("t.sqlite3")).unwrap();
+        let now = 1_000_000_000i64;
+        let gib = 1024 * 1024 * 1024;
+        commit_inventory(
+            &mut db,
+            "inv1",
+            "/scan/root",
+            now - 2000,
+            now - 1000,
+            Outcome::Success,
+            vec![
+                inv_entry("rust-build-artifact", 3 * gib),
+                inv_entry("package-cache", 2 * gib),
+                inv_entry("other", 100),
+            ],
+            Some(1.0),
+        );
+        let findings = evaluate(&db, &Config::default(), now);
+        assert!(findings.iter().any(|f| f.code == "LARGE_BUILD_ARTIFACTS"));
+        assert!(findings.iter().any(|f| f.code == "LARGE_CACHE"));
+        assert!(!findings.iter().any(|f| f.code == "INVENTORY_INCOMPLETE"));
+    }
+
+    #[test]
+    fn inventory_incomplete_fires_on_partial() {
+        let dir = tmpdir();
+        let mut db = Db::open_writer(&dir.join("t.sqlite3")).unwrap();
+        let now = 1_000_000_000i64;
+        commit_inventory(
+            &mut db,
+            "inv2",
+            "/scan/root",
+            now - 2000,
+            now - 1000,
+            Outcome::Partial,
+            vec![inv_entry("other", 100)],
+            Some(0.0),
+        );
+        let findings = evaluate(&db, &Config::default(), now);
+        let f = findings
+            .iter()
+            .find(|f| f.code == "INVENTORY_INCOMPLETE")
+            .expect("INVENTORY_INCOMPLETE");
+        assert_eq!(f.severity, Severity::Warning);
+    }
+
+    #[test]
+    fn small_complete_inventory_is_quiet() {
+        let dir = tmpdir();
+        let mut db = Db::open_writer(&dir.join("t.sqlite3")).unwrap();
+        let now = 1_000_000_000i64;
+        commit_inventory(
+            &mut db,
+            "inv3",
+            "/scan/root",
+            now - 2000,
+            now - 1000,
+            Outcome::Success,
+            vec![inv_entry("rust-build-artifact", 1024)],
+            Some(1.0),
+        );
+        let findings = evaluate(&db, &Config::default(), now);
+        assert!(!findings.iter().any(|f| f.code.starts_with("LARGE_")));
+        assert!(!findings.iter().any(|f| f.code == "INVENTORY_INCOMPLETE"));
     }
 }
