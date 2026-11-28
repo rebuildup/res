@@ -1,0 +1,152 @@
+//! Logical data model (spec §3.3) and schema migrations.
+
+use rusqlite::Connection;
+
+use super::StorageResult;
+
+/// On-disk schema version. Bump on any DDL change; migrations are additive.
+pub const SCHEMA_VERSION: u32 = 1;
+
+const SCHEMA_V1: &str = "
+CREATE TABLE IF NOT EXISTS environment (
+    environment_id       TEXT PRIMARY KEY,
+    device_id            TEXT NOT NULL,
+    host_environment_id  TEXT,
+    hostname             TEXT,
+    platform             TEXT NOT NULL,
+    architecture         TEXT NOT NULL,
+    created_at           INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS observations (
+    observation_id TEXT PRIMARY KEY,
+    category       TEXT NOT NULL,
+    scope_key      TEXT NOT NULL,
+    started_at     INTEGER NOT NULL,
+    finished_at    INTEGER NOT NULL,
+    outcome        TEXT NOT NULL,
+    error_code     TEXT,
+    duration_ms    INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_observations_category_scope
+    ON observations (category, scope_key, started_at);
+
+CREATE TABLE IF NOT EXISTS samples (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    observation_id TEXT NOT NULL REFERENCES observations(observation_id),
+    metric         TEXT NOT NULL,
+    resource_key   TEXT NOT NULL,
+    observed_at    INTEGER NOT NULL,
+    value          REAL,
+    unit           TEXT,
+    quality        TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_samples_metric_resource
+    ON samples (metric, resource_key, observed_at);
+
+CREATE TABLE IF NOT EXISTS storage_inventory (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    observation_id   TEXT NOT NULL REFERENCES observations(observation_id),
+    root_key         TEXT NOT NULL,
+    path             TEXT NOT NULL,
+    category         TEXT NOT NULL,
+    apparent_bytes   INTEGER,
+    allocated_bytes  INTEGER,
+    size_quality     TEXT,
+    last_modified_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_inventory_root
+    ON storage_inventory (root_key, apparent_bytes DESC);
+
+CREATE TABLE IF NOT EXISTS process_snapshot (
+    id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+    observation_id     TEXT NOT NULL REFERENCES observations(observation_id),
+    pid                INTEGER NOT NULL,
+    process_started_at INTEGER,
+    parent_pid         INTEGER,
+    process_name       TEXT,
+    executable_path    TEXT,
+    working_directory  TEXT,
+    cpu_usage          REAL,
+    memory_bytes       INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_process_obs ON process_snapshot (observation_id);
+
+CREATE TABLE IF NOT EXISTS port_snapshot (
+    id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+    observation_id     TEXT NOT NULL REFERENCES observations(observation_id),
+    protocol           TEXT NOT NULL,
+    local_address      TEXT NOT NULL,
+    local_port         INTEGER NOT NULL,
+    socket_state       TEXT NOT NULL,
+    pid                INTEGER,
+    process_started_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_port_obs ON port_snapshot (observation_id);
+
+CREATE TABLE IF NOT EXISTS connectivity (
+    id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+    observation_id       TEXT NOT NULL REFERENCES observations(observation_id),
+    target_key           TEXT NOT NULL,
+    probe_kind           TEXT NOT NULL,
+    status               TEXT NOT NULL,
+    duration_ms          INTEGER,
+    error_code           TEXT,
+    consecutive_failures INTEGER NOT NULL DEFAULT 0,
+    next_probe_at        INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_connectivity_target
+    ON connectivity (target_key);
+
+CREATE TABLE IF NOT EXISTS collection_state (
+    category              TEXT NOT NULL,
+    scope_key             TEXT NOT NULL,
+    last_attempt_at       INTEGER,
+    last_success_at       INTEGER,
+    latest_observation_id TEXT,
+    last_outcome          TEXT,
+    next_due_at           INTEGER,
+    PRIMARY KEY (category, scope_key)
+);
+
+CREATE TABLE IF NOT EXISTS schema_meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+INSERT OR IGNORE INTO schema_meta (key, value)
+    VALUES ('schema_version', '1');
+";
+
+/// Apply pending migrations. Writer connections only.
+pub(crate) fn migrate(conn: &Connection) -> StorageResult<()> {
+    conn.execute_batch(SCHEMA_V1)
+        .map_err(|e| super::StorageError::Migration(e.to_string()))?;
+    conn.execute(
+        "INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('schema_version', ?1)",
+        [SCHEMA_VERSION.to_string()],
+    )
+    .map_err(|e| super::StorageError::Migration(e.to_string()))?;
+    Ok(())
+}
+
+/// Read the stored schema version; 0 when the meta table is absent.
+pub(crate) fn stored_schema_version(conn: &Connection) -> StorageResult<u32> {
+    let exists: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='schema_meta'",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(super::StorageError::from)?;
+    if exists == 0 {
+        return Ok(0);
+    }
+    let v: Option<String> = conn
+        .query_row(
+            "SELECT value FROM schema_meta WHERE key='schema_version'",
+            [],
+            |r| r.get(0),
+        )
+        .ok();
+    Ok(v.and_then(|s| s.parse().ok()).unwrap_or(0))
+}

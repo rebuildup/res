@@ -5,7 +5,7 @@ implementation contracts, acceptance conditions, and GitHub Issues.
 One row per requirement; IDs are stable — do not renumber.
 
 - 設計参照: `spec.md` の章・入力資料の章番号、または `docs/adr/`。
-- 契約 (`docs/specs/`): 実装契約ファイルは各実装 Issue で作成する。現存: `cli.md`・`configuration.md`（Issue #6）。
+- 契約 (`docs/specs/`): 実装契約ファイルは各実装 Issue で作成する。現存: `cli.md`・`configuration.md`（Issue #6）、`storage.md`（Issue #7）。
 - 受入条件: `spec.md` 第 10 章の `AT-xx`。
 - Issue: Work Unit Issue（#6〜#19、Issue #3 で登録・依存関係設定済み）への割当。複数 Issue に跨る要求は主担当を先に記す。
 
@@ -15,7 +15,7 @@ One row per requirement; IDs are stable — do not renumber.
 
 | REQ ID | Summary | Design / ADR | Contract (`docs/specs/`) | Acceptance | Issue | Status |
 | --- | --- | --- | --- | --- | --- | --- |
-| REQ-PRN-01 | Local source of truth | spec §1.2, in §3.2 | — | AT-30 | #7 | spec 定義済み |
+| REQ-PRN-01 | Local source of truth | spec §1.2, in §3.2 | docs/specs/storage.md | AT-30 | #7 | spec 定義済み |
 | REQ-PRN-02 | Collect once, query many | spec §1.2, in §3.2 | — | AT-01, AT-02, AT-03 | #8 | spec 定義済み |
 | REQ-PRN-03 | Agent-independent collection | spec §1.2, in §3.2 | — | AT-01, AT-02 | #8 | spec 定義済み |
 | REQ-PRN-04 | Proactive notification | spec §1.2, in §3.2 | — | AT-18 | #17 | spec 定義済み |
@@ -27,15 +27,15 @@ One row per requirement; IDs are stable — do not renumber.
 | REQ-DATA-02 | 環境ごと単一ローカル DB | spec §3.1, in §9 | docs/specs/configuration.md | AT-01 | #7 | spec 定義済み |
 | REQ-DATA-03 | OS 標準データ/設定領域 | spec §3.1, in §9 | docs/specs/configuration.md | — | #6 | spec 定義済み |
 | REQ-DATA-04 | ファイル構成・補助ファイル・セッション別 dir 禁止 | spec §3.1, in §9 | docs/specs/configuration.md | AT-22 | #6 | spec 定義済み |
-| REQ-DATA-05 | SQLite 3.51.3+ / 修正バックポート版 | spec §3.2, in §10 | — | — (doctor で確認) | #7 | spec 定義済み |
-| REQ-DATA-06 | WAL・PRAGMA 群・Query は query_only オープン | spec §3.2, in §10, R1 | — | AT-02, AT-31 | #7 | spec 定義済み |
-| REQ-DATA-07 | トランザクション分離・BEGIN IMMEDIATE・busy_timeout 分離 | spec §3.2, in §10, R2 | — | AT-04, AT-05 | #7 | spec 定義済み |
-| REQ-DATA-08 | バッチ完全公開・started_at 基準の新旧判定 | spec §3.2, in §10, R4 | — | AT-05, AT-06 | #7 | spec 定義済み |
-| REQ-DATA-09 | 観測時刻と DB 参照時刻の区別・鮮度 | spec §3.2, in §10 | — | AT-08 | #7 | spec 定義済み |
-| REQ-DATA-10 | DB 障害区分・自動再生成禁止 | spec §3.2, in §10 | — | AT-23, AT-24 | #7 | spec 定義済み |
-| REQ-DATA-11 | Availability/Freshness/Outcome の分離 | spec §3.4, in §12 | — | AT-08, AT-09 | #7 | spec 定義済み |
-| REQ-DATA-12 | UTC 保存・単調時計 | spec §3.4, in §12 | — | — | #7 | spec 定義済み |
-| REQ-DATA-13 | 欠損のゼロ偽装禁止 | spec §3.4, in §12 | — | AT-10 | #7 | spec 定義済み |
+| REQ-DATA-05 | SQLite 3.51.3+ / 修正バックポート版 | spec §3.2, in §10 | docs/specs/storage.md | — (doctor で確認) | #7 | spec 定義済み |
+| REQ-DATA-06 | WAL・PRAGMA 群・Query は query_only オープン | spec §3.2, in §10, R1 | docs/specs/storage.md | AT-02, AT-31 | #7 | spec 定義済み |
+| REQ-DATA-07 | トランザクション分離・BEGIN IMMEDIATE・busy_timeout 分離 | spec §3.2, in §10, R2 | docs/specs/storage.md | AT-04, AT-05 | #7 | spec 定義済み |
+| REQ-DATA-08 | バッチ完全公開・started_at 基準の新旧判定 | spec §3.2, in §10, R4 | docs/specs/storage.md | AT-05, AT-06 | #7 | spec 定義済み |
+| REQ-DATA-09 | 観測時刻と DB 参照時刻の区別・鮮度 | spec §3.2, in §10 | docs/specs/storage.md | AT-08 | #7 | spec 定義済み |
+| REQ-DATA-10 | DB 障害区分・自動再生成禁止 | spec §3.2, in §10 | docs/specs/storage.md | AT-23, AT-24 | #7 | spec 定義済み |
+| REQ-DATA-11 | Availability/Freshness/Outcome の分離 | spec §3.4, in §12 | docs/specs/storage.md | AT-08, AT-09 | #7 | spec 定義済み |
+| REQ-DATA-12 | UTC 保存・単調時計 | spec §3.4, in §12 | docs/specs/storage.md | — | #7 | spec 定義済み |
+| REQ-DATA-13 | 欠損のゼロ偽装禁止 | spec §3.4, in §12 | docs/specs/storage.md | AT-10 | #7 | spec 定義済み |
 | REQ-DATA-14 | 保持方針・時系列対象限定 | spec §3.5, in §13 | — | AT-22 | #10 | spec 定義済み |
 | REQ-DATA-15 | 容量予算 16/32 MiB・ログ/一時ファイル制限 | spec §3.5, in §13 | — | AT-30 | #10 | spec 定義済み |
 | REQ-DATA-16 | 保持管理・VACUUM 禁止・容量逼迫フェイルセーフ | spec §3.5, in §13, R3 | — | AT-22, AT-24 | #10 | spec 定義済み |

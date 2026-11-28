@@ -11,3 +11,4 @@ Contract files are created by the implementation Issues derived in Issue #3.
 | --- | --- | --- |
 | `cli.md` | Command surface, options, exit codes, JSON envelope, output sanitization | #6 |
 | `configuration.md` | Config schema, OS data/config dirs, data layout, path expansion, identity | #6 |
+| `storage.md` | SQLite driver/version, connection kinds, schema, batch commit, freshness, error taxonomy | #7 |
