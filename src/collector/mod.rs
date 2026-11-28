@@ -80,6 +80,9 @@ pub struct ObserveContext<'a> {
     /// UTC epoch milliseconds at run start.
     pub started_at_ms: i64,
     pub config: &'a Config,
+    /// How this run was triggered; collectors may treat explicit manual
+    /// refreshes differently (e.g. connectivity backoff override).
+    pub trigger: Trigger,
 }
 
 /// Error a collector may return; the framework still records a failed
@@ -92,8 +95,14 @@ pub struct ObserveError(pub String);
 pub trait Collector {
     fn category(&self) -> Category;
     /// Measure and return complete observation batches (one per scope).
-    /// `Err` produces a failed observation record.
-    fn observe(&mut self, ctx: &ObserveContext<'_>) -> Result<Vec<ObservationBatch>, ObserveError>;
+    /// `Err` produces a failed observation record. `db` is read-only
+    /// access for prior-state lookups (e.g. connectivity backoff);
+    /// measurement must still happen outside any DB transaction.
+    fn observe(
+        &mut self,
+        ctx: &ObserveContext<'_>,
+        db: &Db,
+    ) -> Result<Vec<ObservationBatch>, ObserveError>;
 }
 
 /// Map CLI category selection to storage categories.
@@ -190,7 +199,7 @@ pub fn run_category(
     cfg: &Config,
     category: Category,
     trigger: Trigger,
-    observe: impl FnOnce(&ObserveContext<'_>) -> Result<Vec<ObservationBatch>, ObserveError>,
+    observe: impl FnOnce(&ObserveContext<'_>, &Db) -> Result<Vec<ObservationBatch>, ObserveError>,
 ) -> CollectOutcome {
     let sched = schedule(cfg, category);
     if !sched.enabled {
@@ -266,13 +275,22 @@ pub fn run_category(
     }
 
     let started_ms = now_ms();
+    // Connectivity's deadline_seconds is a per-host probe budget
+    // (docs/specs/configuration.md), so the run deadline scales with the
+    // number of configured hosts.
+    let units = match category {
+        Category::Connectivity => cfg.ssh.hosts.len().max(1) as u64,
+        _ => 1,
+    };
     let ctx = ObserveContext {
-        deadline: Instant::now() + Duration::from_secs(sched.deadline_seconds.max(1)),
+        deadline: Instant::now()
+            + Duration::from_secs(sched.deadline_seconds.max(1).saturating_mul(units)),
         started_at_ms: started_ms,
         config: cfg,
+        trigger,
     };
 
-    match observe(&ctx) {
+    match observe(&ctx, db) {
         Ok(batches) => {
             let is_empty = batches.is_empty();
             let interval_ms = sched.interval_seconds as i64 * 1000;
@@ -412,24 +430,14 @@ pub fn run_command(
                 trigger,
                 crate::inventory::collector::observe_inventory,
             ),
-            _ => {
-                let sched = schedule(&cfg, cat);
-                if !sched.enabled {
-                    CollectOutcome {
-                        category: cat,
-                        action: Action::SkippedNotDue,
-                        observation_id: None,
-                        error: Some("category disabled".to_string()),
-                    }
-                } else {
-                    CollectOutcome {
-                        category: cat,
-                        action: Action::SkippedNotDue,
-                        observation_id: None,
-                        error: Some("no collector implemented".to_string()),
-                    }
-                }
-            }
+            Category::Connectivity => run_category(
+                &mut db,
+                &dirs.locks_dir(),
+                &cfg,
+                cat,
+                trigger,
+                crate::connectivity::collector::observe_connectivity,
+            ),
         })
         .collect();
 
@@ -539,7 +547,7 @@ mod tests {
             &cfg,
             Category::System,
             Trigger::Manual,
-            |_| Ok(vec![sample_batch("o1")]),
+            |_, _| Ok(vec![sample_batch("o1")]),
         );
         assert_eq!(outcome.action, Action::Executed);
         assert!(
@@ -560,7 +568,7 @@ mod tests {
             &cfg,
             Category::System,
             Trigger::Manual,
-            |_| Ok(vec![sample_batch("o1")]),
+            |_, _| Ok(vec![sample_batch("o1")]),
         );
         let outcome = run_category(
             &mut db,
@@ -568,7 +576,7 @@ mod tests {
             &cfg,
             Category::System,
             Trigger::Manual,
-            |_| panic!("must not observe"),
+            |_, _| panic!("must not observe"),
         );
         assert_eq!(outcome.action, Action::ReusedFresh);
     }
@@ -586,7 +594,7 @@ mod tests {
             &cfg,
             Category::System,
             Trigger::Manual,
-            |_| panic!("must not observe"),
+            |_, _| panic!("must not observe"),
         );
         assert_eq!(outcome.action, Action::SkippedInProgress);
         drop(held);
@@ -603,7 +611,7 @@ mod tests {
             &cfg,
             Category::System,
             Trigger::Manual,
-            |_| Err(ObserveError("probe failed".to_string())),
+            |_, _| Err(ObserveError("probe failed".to_string())),
         );
         assert_eq!(outcome.action, Action::Failed);
         let latest = db
@@ -625,7 +633,7 @@ mod tests {
             &cfg,
             Category::System,
             Trigger::Manual,
-            |_| Ok(vec![sample_batch("o1")]),
+            |_, _| Ok(vec![sample_batch("o1")]),
         );
         let outcome = run_category(
             &mut db,
@@ -633,7 +641,7 @@ mod tests {
             &cfg,
             Category::System,
             Trigger::Scheduled,
-            |_| panic!("must not observe"),
+            |_, _| panic!("must not observe"),
         );
         assert_eq!(outcome.action, Action::SkippedNotDue);
     }
@@ -650,7 +658,7 @@ mod tests {
             &cfg,
             Category::System,
             Trigger::Manual,
-            |_| panic!("must not observe"),
+            |_, _| panic!("must not observe"),
         );
         assert_eq!(outcome.action, Action::SkippedNotDue);
     }

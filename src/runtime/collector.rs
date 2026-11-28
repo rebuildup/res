@@ -124,7 +124,10 @@ pub fn build_batch(snap: &RuntimeSnapshot, started_at: i64, finished_at: i64) ->
 }
 
 /// `Collector::observe` implementation for the `runtime` category.
-pub fn observe_runtime(ctx: &ObserveContext<'_>) -> Result<Vec<ObservationBatch>, ObserveError> {
+pub fn observe_runtime(
+    ctx: &ObserveContext<'_>,
+    _db: &Db,
+) -> Result<Vec<ObservationBatch>, ObserveError> {
     let started = now_ms();
     let mut snap = probe(ctx.deadline);
 

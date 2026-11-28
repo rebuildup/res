@@ -80,6 +80,8 @@ pub const CODES: &[&str] = &[
     "DATA_STALE",
     "COLLECTION_FAILED",
     "INVENTORY_INCOMPLETE",
+    "SSH_UNREACHABLE",
+    "SSH_AUTH_FAILED",
 ];
 
 const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
@@ -106,6 +108,7 @@ pub fn evaluate(db: &Db, cfg: &Config, now_ms: i64) -> Vec<Finding> {
     let _ = collection_rules(db, cfg, now_ms, &mut out);
     let _ = system_rules(db, cfg, now_ms, &mut out);
     let _ = inventory_rules(db, cfg, now_ms, &mut out);
+    let _ = connectivity_rules(db, cfg, now_ms, &mut out);
     out.sort_by(|a, b| {
         b.severity
             .partial_cmp(&a.severity)
@@ -521,6 +524,46 @@ fn inventory_rules(
                 Some(format!("res disk --volume {}", st.scope_key)),
             ));
         }
+    }
+    Ok(())
+}
+
+/// SSH reachability findings (REQ-DIA-03, REQ-CON-05/06). Uses the
+/// latest *real* probe status per target so `not_checked` backoff rows
+/// do not mask an ongoing failure.
+fn connectivity_rules(
+    db: &Db,
+    cfg: &Config,
+    now_ms: i64,
+    out: &mut Vec<Finding>,
+) -> StorageResult<()> {
+    let interval_s = cfg.collection.connectivity.interval_seconds;
+    for st in db.latest_connectivity_statuses()? {
+        let (code, message) = match st.status.as_str() {
+            "authentication_failed" | "host_key_error" => (
+                "SSH_AUTH_FAILED",
+                format!("ssh host {}: {}", st.target_key, st.status),
+            ),
+            s if crate::connectivity::is_failure(s) => (
+                "SSH_UNREACHABLE",
+                format!("ssh host {} unreachable: {}", st.target_key, st.status),
+            ),
+            _ => continue,
+        };
+        out.push(Finding::new(
+            code,
+            Severity::Warning,
+            &st.target_key,
+            st.observed_at,
+            classify(Some(st.observed_at), interval_s, now_ms),
+            serde_json::json!({
+                "status": st.status,
+                "consecutive_failures": st.consecutive_failures,
+                "next_probe_at": st.next_probe_at,
+            }),
+            message,
+            Some(format!("res ssh --host {}", st.target_key)),
+        ));
     }
     Ok(())
 }

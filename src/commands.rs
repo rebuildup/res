@@ -10,7 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 
-use crate::cli::{CpuArgs, DiskArgs, MemoryArgs, NetworkArgs, PortsArgs, ProcessesArgs};
+use crate::cli::{CpuArgs, DiskArgs, MemoryArgs, NetworkArgs, PortsArgs, ProcessesArgs, SshArgs};
 use crate::config::Config;
 use crate::diagnostics::{self, Finding};
 use crate::freshness::classify;
@@ -994,6 +994,118 @@ pub fn run_ports(json: bool, args: &PortsArgs) -> AppResult<ExitCode> {
             p.socket_state,
             p.local_address,
             owner,
+        );
+    }
+    print_findings(&findings);
+    Ok(ExitCode::Ok)
+}
+
+// ------------------------------------------------------------------- ssh
+
+#[derive(Serialize)]
+struct SshHostView {
+    host: String,
+    /// REQ-CON-05 status class, or "never" when no probe exists yet.
+    status: String,
+    probe_kind: Option<String>,
+    duration_ms: Option<i64>,
+    consecutive_failures: i64,
+    next_probe_at: Option<i64>,
+    observed_at: Option<i64>,
+    freshness: Freshness,
+}
+
+pub fn run_ssh(json: bool, args: &SshArgs) -> AppResult<ExitCode> {
+    let (db, cfg, _dirs) = open_readonly()?;
+    let now = now_ms();
+    let interval_s = interval_seconds(&cfg, Category::Connectivity);
+
+    // Configured hosts only — `~/.ssh/config` is never enumerated
+    // (REQ-CON-01). Duplicate aliases collapse to one row.
+    let mut seen = std::collections::HashSet::new();
+    let mut hosts: Vec<SshHostView> = Vec::new();
+    for h in &cfg.ssh.hosts {
+        if !seen.insert(h.host.clone()) {
+            continue;
+        }
+        if let Some(q) = &args.host
+            && h.host != *q
+        {
+            continue;
+        }
+        let obs = db
+            .latest_data_observation(Category::Connectivity, &h.host)
+            .map_err(storage_failure)?;
+        let row = obs.as_ref().and_then(|o| {
+            db.connectivity_results(&o.observation_id)
+                .ok()?
+                .into_iter()
+                .find(|r| r.target_key == h.host)
+                .or_else(|| {
+                    db.connectivity_results(&o.observation_id)
+                        .ok()?
+                        .into_iter()
+                        .next()
+                })
+        });
+        let observed_at = obs.as_ref().map(|o| o.finished_at);
+        hosts.push(SshHostView {
+            host: h.host.clone(),
+            status: row
+                .as_ref()
+                .map(|r| r.status.clone())
+                .unwrap_or_else(|| "never".to_string()),
+            probe_kind: row.as_ref().map(|r| r.probe_kind.clone()),
+            duration_ms: row.as_ref().and_then(|r| r.duration_ms),
+            consecutive_failures: row.as_ref().map(|r| r.consecutive_failures).unwrap_or(0),
+            next_probe_at: row.as_ref().and_then(|r| r.next_probe_at),
+            observed_at,
+            freshness: classify(observed_at, interval_s, now),
+        });
+    }
+
+    let data = serde_json::json!({
+        "hosts": hosts,
+        "hosts_configured": cfg.ssh.hosts.len(),
+    });
+
+    let findings = diagnostics::evaluate(&db, &cfg, now)
+        .into_iter()
+        .filter(|f| {
+            matches!(
+                f.code.as_str(),
+                "SSH_UNREACHABLE" | "SSH_AUTH_FAILED" | "DATA_STALE" | "COLLECTION_FAILED"
+            )
+        })
+        .collect::<Vec<_>>();
+
+    if json {
+        return emit(json, &cfg, data, &findings, |_| {});
+    }
+    println!("ssh hosts ({} configured)", cfg.ssh.hosts.len());
+    if hosts.is_empty() {
+        println!("  (no matching hosts — configure [[ssh.hosts]] in config.toml)");
+    }
+    for h in &hosts {
+        let dur = h
+            .duration_ms
+            .map(|d| format!("{d}ms"))
+            .unwrap_or_else(|| "-".to_string());
+        let next = h
+            .next_probe_at
+            .map(|t| format!("{t}"))
+            .unwrap_or_else(|| "-".to_string());
+        println!(
+            "  {:<24} {:<20} {:>7}  failures={} next_probe_at={} ({})",
+            h.host,
+            h.status,
+            dur,
+            h.consecutive_failures,
+            next,
+            serde_json::to_value(h.freshness)
+                .ok()
+                .and_then(|x| x.as_str().map(str::to_string))
+                .unwrap_or_default(),
         );
     }
     print_findings(&findings);

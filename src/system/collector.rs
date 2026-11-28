@@ -238,7 +238,10 @@ pub fn build_batch(
 }
 
 /// `Collector::observe` implementation for the `system` category.
-pub fn observe_system(ctx: &ObserveContext<'_>) -> Result<Vec<ObservationBatch>, ObserveError> {
+pub fn observe_system(
+    ctx: &ObserveContext<'_>,
+    _db: &Db,
+) -> Result<Vec<ObservationBatch>, ObserveError> {
     let started = now_ms();
     let snap = probe(ctx.deadline);
 

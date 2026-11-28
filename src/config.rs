@@ -342,6 +342,9 @@ impl Config {
             if host.host.trim().is_empty() {
                 problems.push(format!("ssh.hosts[{i}].host is empty"));
             }
+            if host.probe_command.trim().is_empty() {
+                problems.push(format!("ssh.hosts[{i}].probe_command is empty"));
+            }
         }
         if problems.is_empty() {
             Ok(())
