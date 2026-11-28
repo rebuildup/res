@@ -375,6 +375,12 @@ pub fn run_command(
     db.register_environment(&env)
         .map_err(|e| Failure::new(crate::storage::exit_code_for(&e), e.to_string()))?;
 
+    // REQ-DATA-16 failsafe: evaluated once per invocation. Under disk
+    // pressure commit_batch keeps only minimal state updates so the last
+    // good snapshot stays readable.
+    let failsafe = crate::capacity::failsafe_active(&dirs.db_path(), &cfg.storage);
+    db.set_failsafe(failsafe);
+
     // Collector implementations register here as their Work Units land.
     // The `system` collector is live (Issue #9); others report that no
     // collector exists yet.
@@ -411,10 +417,31 @@ pub fn run_command(
         })
         .collect();
 
-    emit_report(json, &cfg, outcomes)
+    // Retention (REQ-DATA-14) + low-frequency maintenance (REQ-DATA-16).
+    // Best-effort: failures are reported, never hidden.
+    let now = now_ms();
+    let mut notes = Vec::new();
+    match db.apply_retention(now) {
+        Ok(st) if st.total() > 0 => notes.push(format!("retention removed {} rows", st.total())),
+        Ok(_) => {}
+        Err(e) => notes.push(format!("retention failed: {e}")),
+    }
+    match db.maybe_maintain(now, cfg.storage.db_budget_mib * 1024 * 1024) {
+        Ok(true) => notes.push("maintenance ran (checkpoint/vacuum)".to_string()),
+        Ok(false) => {}
+        Err(e) => notes.push(format!("maintenance failed: {e}")),
+    }
+
+    emit_report(json, &cfg, outcomes, failsafe, &notes)
 }
 
-fn emit_report(json: bool, cfg: &Config, outcomes: Vec<CollectOutcome>) -> AppResult<ExitCode> {
+fn emit_report(
+    json: bool,
+    cfg: &Config,
+    outcomes: Vec<CollectOutcome>,
+    failsafe: bool,
+    notes: &[String],
+) -> AppResult<ExitCode> {
     if json {
         let env = EnvironmentInfo::current(cfg.identity.as_ref());
         let data = serde_json::json!({
@@ -423,7 +450,9 @@ fn emit_report(json: bool, cfg: &Config, outcomes: Vec<CollectOutcome>) -> AppRe
                 "action": o.action.as_str(),
                 "observation_id": o.observation_id,
                 "error": o.error,
-            })).collect::<Vec<_>>()
+            })).collect::<Vec<_>>(),
+            "failsafe_active": failsafe,
+            "maintenance": notes,
         });
         let envl = Envelope::new(env, data);
         println!(
@@ -432,6 +461,9 @@ fn emit_report(json: bool, cfg: &Config, outcomes: Vec<CollectOutcome>) -> AppRe
                 .map_err(|e| Failure::runtime(e.to_string()))?
         );
     } else {
+        if failsafe {
+            println!("warning: disk failsafe active — bulk writes restricted");
+        }
         for o in &outcomes {
             let detail = o
                 .error
@@ -439,6 +471,9 @@ fn emit_report(json: bool, cfg: &Config, outcomes: Vec<CollectOutcome>) -> AppRe
                 .map(|e| format!(" ({e})"))
                 .unwrap_or_default();
             println!("{}: {}{}", o.category.as_str(), o.action.as_str(), detail);
+        }
+        for n in notes {
+            println!("note: {n}");
         }
     }
     Ok(ExitCode::Ok)

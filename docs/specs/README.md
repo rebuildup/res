@@ -17,3 +17,4 @@ Contract files are created by the implementation Issues derived in Issue #3.
 | `system-collector.md` | System observation: platform adapters, metrics, volume selection, CPU counter deltas | #9 |
 | `read-queries.md` | `status`/`disk`/`cpu`/`memory` read path, freshness/availability, `--since` aggregation | #9 |
 | `diagnostics.md` | Finding shape, freshness boundary, thresholds, implemented diagnostic codes | #9 |
+| `retention.md` | Retention windows, capacity budgets, low-frequency maintenance, disk-pressure failsafe | #10 |
