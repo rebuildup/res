@@ -1,5 +1,6 @@
 use clap::Parser;
-use res::cli::Cli;
+use res::cli::{Cli, Command};
+use res::collector::{self, Trigger};
 use res::output::{AppResult, ExitCode, Failure};
 
 fn main() {
@@ -14,8 +15,16 @@ fn main() {
 }
 
 fn run(cli: Cli) -> AppResult<ExitCode> {
-    let _ = (cli.json, cli.command);
-    // Foundation issue (#6): the command surface and shared contracts exist;
-    // command implementations land in their Work Unit issues.
-    Err(Failure::runtime("command is not implemented yet"))
+    match cli.command {
+        Command::Collect(args) => {
+            collector::run_command(cli.json, args.category, Trigger::Scheduled)
+        }
+        Command::Refresh(args) => collector::run_command(
+            cli.json,
+            // REQ-CLI-03: unspecified refresh targets the light `system`.
+            args.category.or(Some(res::cli::CollectionCategory::System)),
+            Trigger::Manual,
+        ),
+        _ => Err(Failure::runtime("command is not implemented yet")),
+    }
 }
