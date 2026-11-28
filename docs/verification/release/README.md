@@ -39,4 +39,8 @@ unverified is claimed as passed.
 - `cumulative-cost.md` — REQ-PERF-02 soak/cost measurements (AT-30)
 - `practicality-eval.md` — spec §12 A–E evaluation and 9 success
   conditions
+- `coverage.md` — OS × agent-runtime support reconciliation (Issue #35)
+- `distribution.md` — install/update/uninstall/plugin/dotfiles paths
+- `skill-eval.md` — AT-29 evaluation at pinned aude-skills SHA +
+  formal distribution path
 - `evidence/` — raw outputs referenced above
