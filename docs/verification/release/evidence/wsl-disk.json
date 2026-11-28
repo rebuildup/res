@@ -1,0 +1,106 @@
+{
+  "schema_version": 1,
+  "environment": {
+    "device_id": "234eb4c8-faeb-4c7c-a353-999f9020badf",
+    "environment_id": "d5d088f4-81b1-4359-817e-3b3839a96d2d",
+    "host_environment_id": "13c47321-c3e7-4b5c-b46e-9b9ce8fe064f",
+    "hostname": "UUU",
+    "platform": "wsl",
+    "architecture": "x86_64"
+  },
+  "generated_at": "2026-11-28T21:48:46.209178547+00:00",
+  "data": {
+    "aggregation": "arithmetic_mean_of_samples",
+    "history": [],
+    "inventory": [],
+    "inventory_top_per_root": 10,
+    "since_seconds": null,
+    "volumes": [
+      {
+        "availability": "available",
+        "available_bytes": 904073703424,
+        "freshness": "fresh",
+        "fs_type": "ext4",
+        "mount_point": "/",
+        "observed_at": 1795902521141,
+        "total_bytes": 1081101176832,
+        "used_bytes": 122035118080,
+        "used_pct": 11.28803859390895,
+        "volume_id": "/dev/sde",
+        "volume_key": "/"
+      },
+      {
+        "availability": "available",
+        "available_bytes": 0,
+        "freshness": "fresh",
+        "fs_type": "ext4",
+        "mount_point": "/usr/src/linux-headers-6.18.58.1-microsoft-standard-WSL2",
+        "observed_at": 1795902521141,
+        "total_bytes": 101527552,
+        "used_bytes": 101527552,
+        "used_pct": 100.0,
+        "volume_id": "/dev/sdb",
+        "volume_key": "/usr/src/linux-headers-6.18.58.1-microsoft-standard-WSL2"
+      }
+    ],
+    "wsl_host": {
+      "source": "res.exe disk --json",
+      "status": "ok",
+      "vhdx": {
+        "backing_mount_point": "C:\\",
+        "base_path": "C:\\Users\\rebui\\AppData\\Local\\wsl\\{f6874aea-e002-4f78-8111-380999753689}",
+        "correlated": true,
+        "reason": null
+      },
+      "volumes": [
+        {
+          "available_bytes": 20428767232,
+          "fs_type": "NTFS",
+          "mount_point": "C:\\",
+          "observed_at": 1795902254178,
+          "total_bytes": 510338789376,
+          "used_bytes": 489910022144
+        },
+        {
+          "available_bytes": 276500054016,
+          "fs_type": "exFAT",
+          "mount_point": "D:\\",
+          "observed_at": 1795902254178,
+          "total_bytes": 1000052097024,
+          "used_bytes": 723552043008
+        }
+      ]
+    }
+  },
+  "findings": [
+    {
+      "cli": "res disk --volume /usr/src/linux-headers-6.18.58.1-microsoft-standard-WSL2",
+      "code": "DISK_CRITICAL",
+      "evidence": {
+        "available_bytes": 0,
+        "available_pct": 0.0,
+        "total_bytes": 101527552
+      },
+      "freshness": "fresh",
+      "message": "/usr/src/linux-headers-6.18.58.1-microsoft-standard-WSL2 is critically low on free space",
+      "observed_at": 1795902521141,
+      "severity": "critical",
+      "target": "/usr/src/linux-headers-6.18.58.1-microsoft-standard-WSL2"
+    },
+    {
+      "cli": "res disk --volume /",
+      "code": "DISK_DECLINING",
+      "evidence": {
+        "available_delta_bytes": -1211498496.0,
+        "sample_count": 2,
+        "window": "24h"
+      },
+      "freshness": "fresh",
+      "message": "/ available space declined by 1.1282958984375 GiB over 24h",
+      "observed_at": 1795902521141,
+      "severity": "info",
+      "target": "/"
+    }
+  ],
+  "issues": []
+}

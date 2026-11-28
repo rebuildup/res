@@ -1,0 +1,6 @@
+res status — UUU / windows (x86_64)
+  system        fresh    outcome=success last_success=1795902254178
+  runtime       fresh    outcome=success last_success=1795901941941
+  inventory     fresh    outcome=success last_success=1795900023303
+  connectivity  fresh    outcome=success last_success=1795901881751
+[warning] DISK_LOW: C:\ is low on free space
