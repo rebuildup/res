@@ -1,0 +1,1 @@
+{"hookSpecificOutput":{"additionalContext":"[Resource Utility] windows x86_64 | disk: C:\\ 96% used (19.0 GiB free) | mem 14.1 GiB avail | cpu 44% | ssh 0/0 ok\nsystem data: 0m old\nFindings:\n  warning DISK_LOW C:\\: C:\\ is low on free space\nDetails: res context | Guidance: resource-efficiency","hookEventName":"SessionStart"}}

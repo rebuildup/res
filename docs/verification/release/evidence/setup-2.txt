@@ -1,0 +1,7 @@
+res setup
+  config: C:\Users\rebui\AppData\Roaming\res\config.toml (existing)
+  data:   C:\Users\rebui\AppData\Local\res
+  db:     C:\Users\rebui\AppData\Local\res\resources.sqlite3 (schema v3)
+  scheduler: windows-task-scheduler
+    registered: task 'res-collect' -> wscript C:\Users\rebui\AppData\Local\res\run-hidden.vbs (every 1 min, hidden)
+  enabled categories: system, runtime, inventory, connectivity

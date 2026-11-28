@@ -1,0 +1,104 @@
+{
+  "schema_version": 1,
+  "environment": {
+    "device_id": "4bd34385-fd9e-425e-b7db-0054dfaea027",
+    "environment_id": "4e2d71dd-9533-4d00-a96e-24b230dea614",
+    "host_environment_id": "4e0aa12e-76cc-400f-bbc4-02aa2106d7d4",
+    "hostname": "UUU",
+    "platform": "windows",
+    "architecture": "x86_64"
+  },
+  "generated_at": "2026-11-28T21:44:09.757091200+00:00",
+  "data": {
+    "categories": [
+      {
+        "category": "system",
+        "freshness": "fresh",
+        "last_attempt_at": 1795901941851,
+        "last_outcome": "success",
+        "last_success_at": 1795901941851,
+        "next_due_at": 1795902241851,
+        "scope_key": "local"
+      },
+      {
+        "category": "runtime",
+        "freshness": "fresh",
+        "last_attempt_at": 1795901941941,
+        "last_outcome": "success",
+        "last_success_at": 1795901941941,
+        "next_due_at": 1795902541941,
+        "scope_key": "local"
+      },
+      {
+        "category": "inventory",
+        "freshness": "fresh",
+        "last_attempt_at": 1795900023303,
+        "last_outcome": "success",
+        "last_success_at": 1795900023303,
+        "next_due_at": 1795903623303,
+        "scope_key": "local"
+      },
+      {
+        "category": "connectivity",
+        "freshness": "fresh",
+        "last_attempt_at": 1795901881751,
+        "last_outcome": "success",
+        "last_success_at": 1795901881751,
+        "next_due_at": 1795902781751,
+        "scope_key": "local"
+      }
+    ],
+    "findings_by_severity": {
+      "critical": 0,
+      "info": 0,
+      "warning": 1
+    },
+    "headline": {
+      "cpu.usage_pct": {
+        "freshness": "fresh",
+        "observed_at": 1795901941851,
+        "unit": "percent",
+        "value": 26.82060760679978
+      },
+      "disk_fullest_volume": {
+        "available_bytes": 22585942016,
+        "freshness": "fresh",
+        "mount_point": "C:\\",
+        "observed_at": 1795901941851,
+        "total_bytes": 510338789376,
+        "used_pct": 95.57432386364042
+      },
+      "memory.available_bytes": {
+        "freshness": "fresh",
+        "observed_at": 1795901941851,
+        "unit": "bytes",
+        "value": 12292820992.0
+      },
+      "memory.used_pct": {
+        "freshness": "fresh",
+        "observed_at": 1795901941851,
+        "unit": "percent",
+        "value": 63.927857566109324
+      }
+    },
+    "inventory_highlights": [],
+    "ssh": []
+  },
+  "findings": [
+    {
+      "cli": "res disk --volume C:\\",
+      "code": "DISK_LOW",
+      "evidence": {
+        "available_bytes": 22585942016,
+        "available_pct": 4.425676136359578,
+        "total_bytes": 510338789376
+      },
+      "freshness": "fresh",
+      "message": "C:\\ is low on free space",
+      "observed_at": 1795901941851,
+      "severity": "warning",
+      "target": "C:\\"
+    }
+  ],
+  "issues": []
+}

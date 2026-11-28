@@ -1,0 +1,109 @@
+{
+  "schema_version": 1,
+  "environment": {
+    "device_id": "4bd34385-fd9e-425e-b7db-0054dfaea027",
+    "environment_id": "4e2d71dd-9533-4d00-a96e-24b230dea614",
+    "host_environment_id": "4e0aa12e-76cc-400f-bbc4-02aa2106d7d4",
+    "hostname": "UUU",
+    "platform": "windows",
+    "architecture": "x86_64"
+  },
+  "generated_at": "2026-11-28T21:50:29.629554600+00:00",
+  "data": {
+    "aggregation": "arithmetic_mean_of_samples",
+    "history": [
+      {
+        "avg": 18363139868.444443,
+        "count": 9,
+        "delta": 6154084352.0,
+        "first_at": 1795900023216,
+        "first_value": 14948188160.0,
+        "last_at": 1795902601336,
+        "last_value": 21102272512.0,
+        "max": 22585942016.0,
+        "metric": "storage.available_bytes",
+        "min": 14757711872.0,
+        "resource_key": "C:\\"
+      },
+      {
+        "avg": 276503665777.7778,
+        "count": 9,
+        "delta": -4718592.0,
+        "first_at": 1795900023216,
+        "first_value": 276504772608.0,
+        "last_at": 1795902601336,
+        "last_value": 276500054016.0,
+        "max": 276504772608.0,
+        "metric": "storage.available_bytes",
+        "min": 276500054016.0,
+        "resource_key": "D:\\"
+      }
+    ],
+    "inventory": [
+      {
+        "entries": [],
+        "entries_seen": null,
+        "entries_total": 0,
+        "freshness": "fresh",
+        "fs_boundaries": null,
+        "observation_id": "9b34371d-1a36-447b-8307-370fec98c312",
+        "observed_at": 1795900023303,
+        "outcome": "success",
+        "root_allocated_bytes": null,
+        "root_apparent_bytes": null,
+        "root_key": "local",
+        "scan_complete": null,
+        "scan_errors": null,
+        "scan_timed_out": null
+      }
+    ],
+    "inventory_top_per_root": 10,
+    "since_seconds": 3600,
+    "volumes": [
+      {
+        "availability": "available",
+        "available_bytes": 21102272512,
+        "freshness": "fresh",
+        "fs_type": "NTFS",
+        "mount_point": "C:\\",
+        "observed_at": 1795902601336,
+        "total_bytes": 510338789376,
+        "used_bytes": 489236516864,
+        "used_pct": 95.86504632779294,
+        "volume_id": "7023FA23",
+        "volume_key": "C:\\"
+      },
+      {
+        "availability": "available",
+        "available_bytes": 276500054016,
+        "freshness": "fresh",
+        "fs_type": "exFAT",
+        "mount_point": "D:\\",
+        "observed_at": 1795902601336,
+        "total_bytes": 1000052097024,
+        "used_bytes": 723552043008,
+        "used_pct": 72.35143500635404,
+        "volume_id": "AA57C292",
+        "volume_key": "D:\\"
+      }
+    ],
+    "wsl_host": null
+  },
+  "findings": [
+    {
+      "cli": "res disk --volume C:\\",
+      "code": "DISK_LOW",
+      "evidence": {
+        "available_bytes": 21102272512,
+        "available_pct": 4.134953672207066,
+        "total_bytes": 510338789376
+      },
+      "freshness": "fresh",
+      "message": "C:\\ is low on free space",
+      "observed_at": 1795902601336,
+      "severity": "warning",
+      "target": "C:\\"
+    }
+  ],
+  "issues": []
+}

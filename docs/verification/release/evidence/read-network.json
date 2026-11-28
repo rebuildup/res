@@ -1,0 +1,525 @@
+{
+  "schema_version": 1,
+  "environment": {
+    "device_id": "4bd34385-fd9e-425e-b7db-0054dfaea027",
+    "environment_id": "4e2d71dd-9533-4d00-a96e-24b230dea614",
+    "host_environment_id": "4e0aa12e-76cc-400f-bbc4-02aa2106d7d4",
+    "hostname": "UUU",
+    "platform": "windows",
+    "architecture": "x86_64"
+  },
+  "generated_at": "2026-11-28T21:44:10.366191300+00:00",
+  "data": {
+    "interfaces": [
+      {
+        "freshness": "fresh",
+        "if_kind": "ethernet",
+        "ifname": "Bluetooth Device (Personal Area Network)",
+        "link_state": "nonoperational",
+        "observed_at": 1795901941941,
+        "rx_bytes": 0,
+        "tx_bytes": 0
+      },
+      {
+        "freshness": "fresh",
+        "if_kind": "ethernet",
+        "ifname": "Hyper-V Virtual Ethernet Adapter",
+        "link_state": "up",
+        "observed_at": 1795901941941,
+        "rx_bytes": 817666671,
+        "tx_bytes": 2574105081
+      },
+      {
+        "freshness": "fresh",
+        "if_kind": "ethernet",
+        "ifname": "Intel(R) Wi-Fi 6E AX211 160MHz",
+        "link_state": "nonoperational",
+        "observed_at": 1795901941941,
+        "rx_bytes": 40411170,
+        "tx_bytes": 45879321
+      },
+      {
+        "freshness": "fresh",
+        "if_kind": "ethernet",
+        "ifname": "Microsoft Wi-Fi Direct Virtual Adapter #7",
+        "link_state": "nonoperational",
+        "observed_at": 1795901941941,
+        "rx_bytes": 0,
+        "tx_bytes": 0
+      },
+      {
+        "freshness": "fresh",
+        "if_kind": "ethernet",
+        "ifname": "Microsoft Wi-Fi Direct Virtual Adapter #8",
+        "link_state": "nonoperational",
+        "observed_at": 1795901941941,
+        "rx_bytes": 0,
+        "tx_bytes": 0
+      },
+      {
+        "freshness": "fresh",
+        "if_kind": "ethernet",
+        "ifname": "Realtek PCIe GbE Family Controller",
+        "link_state": "up",
+        "observed_at": 1795901941941,
+        "rx_bytes": 848026204,
+        "tx_bytes": 3111100992
+      },
+      {
+        "freshness": "fresh",
+        "if_kind": "ethernet",
+        "ifname": "Tailscale Tunnel",
+        "link_state": "up",
+        "observed_at": 1795901941941,
+        "rx_bytes": 17803671,
+        "tx_bytes": 51925186
+      },
+      {
+        "freshness": "fresh",
+        "if_kind": "tunnel",
+        "ifname": "\\DEVICE\\TCPIP_{07374750-E68B-490E-9330-9FD785CD71B6}",
+        "link_state": "nonoperational",
+        "observed_at": 1795901941941,
+        "rx_bytes": 0,
+        "tx_bytes": 0
+      },
+      {
+        "freshness": "fresh",
+        "if_kind": "ethernet",
+        "ifname": "\\DEVICE\\TCPIP_{0A72440C-3751-45A0-BA9A-D1D4EFE3552E}",
+        "link_state": "up",
+        "observed_at": 1795901941941,
+        "rx_bytes": 0,
+        "tx_bytes": 0
+      },
+      {
+        "freshness": "fresh",
+        "if_kind": "ethernet",
+        "ifname": "\\DEVICE\\TCPIP_{18479751-2DDE-40C6-92BA-014F8EF4E3FE}",
+        "link_state": "nonoperational",
+        "observed_at": 1795901941941,
+        "rx_bytes": 0,
+        "tx_bytes": 0
+      },
+      {
+        "freshness": "fresh",
+        "if_kind": "ethernet",
+        "ifname": "\\DEVICE\\TCPIP_{18A450A3-DC83-446B-82D3-E9C304A5AF8B}",
+        "link_state": "nonoperational",
+        "observed_at": 1795901941941,
+        "rx_bytes": 0,
+        "tx_bytes": 0
+      },
+      {
+        "freshness": "fresh",
+        "if_kind": "tunnel",
+        "ifname": "\\DEVICE\\TCPIP_{2EE2C70C-A092-4D88-A654-98C8D7645CD5}",
+        "link_state": "nonoperational",
+        "observed_at": 1795901941941,
+        "rx_bytes": 0,
+        "tx_bytes": 0
+      },
+      {
+        "freshness": "fresh",
+        "if_kind": "ethernet",
+        "ifname": "\\DEVICE\\TCPIP_{341BEFF8-E5BA-11F1-AD04-E02E0B65C52A}",
+        "link_state": "nonoperational",
+        "observed_at": 1795901941941,
+        "rx_bytes": 0,
+        "tx_bytes": 0
+      },
+      {
+        "freshness": "fresh",
+        "if_kind": "ethernet",
+        "ifname": "\\DEVICE\\TCPIP_{341BF15E-E5BA-11F1-AD04-E02E0B65C52A}",
+        "link_state": "nonoperational",
+        "observed_at": 1795901941941,
+        "rx_bytes": 0,
+        "tx_bytes": 0
+      },
+      {
+        "freshness": "fresh",
+        "if_kind": "tunnel",
+        "ifname": "\\DEVICE\\TCPIP_{35F4420B-B0F7-42FB-9B64-5C8BD11BF7C3}",
+        "link_state": "nonoperational",
+        "observed_at": 1795901941941,
+        "rx_bytes": 0,
+        "tx_bytes": 0
+      },
+      {
+        "freshness": "fresh",
+        "if_kind": "tunnel",
+        "ifname": "\\DEVICE\\TCPIP_{36B6EE27-8607-45C0-BD5E-07A7F75F909C}",
+        "link_state": "nonoperational",
+        "observed_at": 1795901941941,
+        "rx_bytes": 0,
+        "tx_bytes": 0
+      },
+      {
+        "freshness": "fresh",
+        "if_kind": "loopback",
+        "ifname": "\\DEVICE\\TCPIP_{453AF1A0-544B-11EE-AB1D-806E6F6E6963}",
+        "link_state": "up",
+        "observed_at": 1795901941941,
+        "rx_bytes": 0,
+        "tx_bytes": 0
+      },
+      {
+        "freshness": "fresh",
+        "if_kind": "ethernet",
+        "ifname": "\\DEVICE\\TCPIP_{47BEA0CB-E188-4B5C-A24E-81D6BCA35993}",
+        "link_state": "up",
+        "observed_at": 1795901941941,
+        "rx_bytes": 0,
+        "tx_bytes": 0
+      },
+      {
+        "freshness": "fresh",
+        "if_kind": "ethernet",
+        "ifname": "\\DEVICE\\TCPIP_{6462F3C6-DE6C-458C-81B6-4EC9C8A4922C}",
+        "link_state": "nonoperational",
+        "observed_at": 1795901941941,
+        "rx_bytes": 0,
+        "tx_bytes": 0
+      },
+      {
+        "freshness": "fresh",
+        "if_kind": "ethernet",
+        "ifname": "\\DEVICE\\TCPIP_{687A7189-37A6-4607-A737-CA1BD4C28F78}",
+        "link_state": "nonoperational",
+        "observed_at": 1795901941941,
+        "rx_bytes": 0,
+        "tx_bytes": 0
+      },
+      {
+        "freshness": "fresh",
+        "if_kind": "ethernet",
+        "ifname": "\\DEVICE\\TCPIP_{6959F29F-EAE8-42D1-B235-1BE0C8840CF7}",
+        "link_state": "up",
+        "observed_at": 1795901941941,
+        "rx_bytes": 0,
+        "tx_bytes": 0
+      },
+      {
+        "freshness": "fresh",
+        "if_kind": "tunnel",
+        "ifname": "\\DEVICE\\TCPIP_{6A5DD8AB-2FD8-421E-9C83-595D8232C6E0}",
+        "link_state": "nonoperational",
+        "observed_at": 1795901941941,
+        "rx_bytes": 0,
+        "tx_bytes": 0
+      },
+      {
+        "freshness": "fresh",
+        "if_kind": "ethernet",
+        "ifname": "\\DEVICE\\TCPIP_{89DA9F64-057A-4CDF-87F7-02BB6C15935C}",
+        "link_state": "nonoperational",
+        "observed_at": 1795901941941,
+        "rx_bytes": 0,
+        "tx_bytes": 0
+      },
+      {
+        "freshness": "fresh",
+        "if_kind": "ethernet",
+        "ifname": "\\DEVICE\\TCPIP_{8CB6979F-26CB-4643-8F6A-B4F382B2638B}",
+        "link_state": "nonoperational",
+        "observed_at": 1795901941941,
+        "rx_bytes": 0,
+        "tx_bytes": 0
+      },
+      {
+        "freshness": "fresh",
+        "if_kind": "ethernet",
+        "ifname": "\\DEVICE\\TCPIP_{8E6AC883-2C9E-4C68-AE7C-EAB28CE85E48}",
+        "link_state": "nonoperational",
+        "observed_at": 1795901941941,
+        "rx_bytes": 0,
+        "tx_bytes": 0
+      },
+      {
+        "freshness": "fresh",
+        "if_kind": "tunnel",
+        "ifname": "\\DEVICE\\TCPIP_{93123211-9629-4E04-82F0-EA2E4F221468}",
+        "link_state": "nonoperational",
+        "observed_at": 1795901941941,
+        "rx_bytes": 0,
+        "tx_bytes": 0
+      },
+      {
+        "freshness": "fresh",
+        "if_kind": "ethernet",
+        "ifname": "\\DEVICE\\TCPIP_{981477DD-DDB0-46E1-AEA8-D34D9181E4B3}",
+        "link_state": "nonoperational",
+        "observed_at": 1795901941941,
+        "rx_bytes": 0,
+        "tx_bytes": 0
+      },
+      {
+        "freshness": "fresh",
+        "if_kind": "ethernet",
+        "ifname": "\\DEVICE\\TCPIP_{B3400724-63A4-4F4E-A3AD-F1FA32821C23}",
+        "link_state": "nonoperational",
+        "observed_at": 1795901941941,
+        "rx_bytes": 0,
+        "tx_bytes": 0
+      },
+      {
+        "freshness": "fresh",
+        "if_kind": "ethernet",
+        "ifname": "\\DEVICE\\TCPIP_{CDF8EA67-E97A-11F1-AD08-806E6F6E6963}",
+        "link_state": "up",
+        "observed_at": 1795901941941,
+        "rx_bytes": 848026204,
+        "tx_bytes": 3111100992
+      },
+      {
+        "freshness": "fresh",
+        "if_kind": "ethernet",
+        "ifname": "\\DEVICE\\TCPIP_{CDF8EA68-E97A-11F1-AD08-806E6F6E6963}",
+        "link_state": "up",
+        "observed_at": 1795901941941,
+        "rx_bytes": 848026204,
+        "tx_bytes": 3111100992
+      },
+      {
+        "freshness": "fresh",
+        "if_kind": "ethernet",
+        "ifname": "\\DEVICE\\TCPIP_{CDF8EA69-E97A-11F1-AD08-806E6F6E6963}",
+        "link_state": "up",
+        "observed_at": 1795901941941,
+        "rx_bytes": 848026204,
+        "tx_bytes": 3111100992
+      },
+      {
+        "freshness": "fresh",
+        "if_kind": "ethernet",
+        "ifname": "\\DEVICE\\TCPIP_{CDF8EB04-E97A-11F1-AD08-E02E0B65C52E}",
+        "link_state": "nonoperational",
+        "observed_at": 1795901941941,
+        "rx_bytes": 40411170,
+        "tx_bytes": 45879321
+      },
+      {
+        "freshness": "fresh",
+        "if_kind": "ethernet",
+        "ifname": "\\DEVICE\\TCPIP_{CDF8EB05-E97A-11F1-AD08-E02E0B65C52E}",
+        "link_state": "nonoperational",
+        "observed_at": 1795901941941,
+        "rx_bytes": 40411170,
+        "tx_bytes": 45879321
+      },
+      {
+        "freshness": "fresh",
+        "if_kind": "ethernet",
+        "ifname": "\\DEVICE\\TCPIP_{CDF8EB06-E97A-11F1-AD08-E02E0B65C52E}",
+        "link_state": "nonoperational",
+        "observed_at": 1795901941941,
+        "rx_bytes": 40411170,
+        "tx_bytes": 45879321
+      },
+      {
+        "freshness": "fresh",
+        "if_kind": "ethernet",
+        "ifname": "\\DEVICE\\TCPIP_{CDF8EB68-E97A-11F1-AD08-E02E0B65C52E}",
+        "link_state": "nonoperational",
+        "observed_at": 1795901941941,
+        "rx_bytes": 0,
+        "tx_bytes": 0
+      },
+      {
+        "freshness": "fresh",
+        "if_kind": "ethernet",
+        "ifname": "\\DEVICE\\TCPIP_{CDF8EB98-E97A-11F1-AD08-E02E0B65C52E}",
+        "link_state": "nonoperational",
+        "observed_at": 1795901941941,
+        "rx_bytes": 0,
+        "tx_bytes": 0
+      },
+      {
+        "freshness": "fresh",
+        "if_kind": "ethernet",
+        "ifname": "\\DEVICE\\TCPIP_{CDF8EB99-E97A-11F1-AD08-E02E0B65C52E}",
+        "link_state": "nonoperational",
+        "observed_at": 1795901941941,
+        "rx_bytes": 0,
+        "tx_bytes": 0
+      },
+      {
+        "freshness": "fresh",
+        "if_kind": "ethernet",
+        "ifname": "\\DEVICE\\TCPIP_{CDF8EC02-E97A-11F1-AD08-E02E0B65C52E}",
+        "link_state": "up",
+        "observed_at": 1795901941941,
+        "rx_bytes": 0,
+        "tx_bytes": 0
+      },
+      {
+        "freshness": "fresh",
+        "if_kind": "ethernet",
+        "ifname": "\\DEVICE\\TCPIP_{CDF8EC03-E97A-11F1-AD08-E02E0B65C52E}",
+        "link_state": "up",
+        "observed_at": 1795901941941,
+        "rx_bytes": 0,
+        "tx_bytes": 0
+      },
+      {
+        "freshness": "fresh",
+        "if_kind": "ethernet",
+        "ifname": "\\DEVICE\\TCPIP_{CDF8EC09-E97A-11F1-AD08-E02E0B65C52E}",
+        "link_state": "up",
+        "observed_at": 1795901941941,
+        "rx_bytes": 817666671,
+        "tx_bytes": 2574105081
+      },
+      {
+        "freshness": "fresh",
+        "if_kind": "ethernet",
+        "ifname": "\\DEVICE\\TCPIP_{CDF8EC0A-E97A-11F1-AD08-E02E0B65C52E}",
+        "link_state": "up",
+        "observed_at": 1795901941941,
+        "rx_bytes": 817666671,
+        "tx_bytes": 2574105081
+      },
+      {
+        "freshness": "fresh",
+        "if_kind": "ethernet",
+        "ifname": "\\DEVICE\\TCPIP_{CDF8EC0B-E97A-11F1-AD08-E02E0B65C52E}",
+        "link_state": "up",
+        "observed_at": 1795901941941,
+        "rx_bytes": 817666671,
+        "tx_bytes": 2574105081
+      },
+      {
+        "freshness": "fresh",
+        "if_kind": "ethernet",
+        "ifname": "\\DEVICE\\TCPIP_{CDF8EE33-E97A-11F1-AD08-E02E0B65C52E}",
+        "link_state": "nonoperational",
+        "observed_at": 1795901941941,
+        "rx_bytes": 0,
+        "tx_bytes": 0
+      },
+      {
+        "freshness": "fresh",
+        "if_kind": "ethernet",
+        "ifname": "\\DEVICE\\TCPIP_{CDF8EE34-E97A-11F1-AD08-E02E0B65C52E}",
+        "link_state": "nonoperational",
+        "observed_at": 1795901941941,
+        "rx_bytes": 0,
+        "tx_bytes": 0
+      },
+      {
+        "freshness": "fresh",
+        "if_kind": "ethernet",
+        "ifname": "\\DEVICE\\TCPIP_{CDF8EE35-E97A-11F1-AD08-E02E0B65C52E}",
+        "link_state": "nonoperational",
+        "observed_at": 1795901941941,
+        "rx_bytes": 0,
+        "tx_bytes": 0
+      },
+      {
+        "freshness": "fresh",
+        "if_kind": "ethernet",
+        "ifname": "\\DEVICE\\TCPIP_{CDF8EF05-E97A-11F1-AD08-E02E0B65C52E}",
+        "link_state": "up",
+        "observed_at": 1795901941941,
+        "rx_bytes": 0,
+        "tx_bytes": 0
+      },
+      {
+        "freshness": "fresh",
+        "if_kind": "ethernet",
+        "ifname": "\\DEVICE\\TCPIP_{CDF8EF06-E97A-11F1-AD08-E02E0B65C52E}",
+        "link_state": "up",
+        "observed_at": 1795901941941,
+        "rx_bytes": 0,
+        "tx_bytes": 0
+      },
+      {
+        "freshness": "fresh",
+        "if_kind": "ethernet",
+        "ifname": "\\DEVICE\\TCPIP_{CDF8EF07-E97A-11F1-AD08-E02E0B65C52E}",
+        "link_state": "up",
+        "observed_at": 1795901941941,
+        "rx_bytes": 0,
+        "tx_bytes": 0
+      },
+      {
+        "freshness": "fresh",
+        "if_kind": "ethernet",
+        "ifname": "\\DEVICE\\TCPIP_{CDF8EF08-E97A-11F1-AD08-E02E0B65C52E}",
+        "link_state": "up",
+        "observed_at": 1795901941941,
+        "rx_bytes": 0,
+        "tx_bytes": 0
+      },
+      {
+        "freshness": "fresh",
+        "if_kind": "ethernet",
+        "ifname": "\\DEVICE\\TCPIP_{CDF8EF09-E97A-11F1-AD08-E02E0B65C52E}",
+        "link_state": "up",
+        "observed_at": 1795901941941,
+        "rx_bytes": 0,
+        "tx_bytes": 0
+      },
+      {
+        "freshness": "fresh",
+        "if_kind": "ethernet",
+        "ifname": "\\DEVICE\\TCPIP_{CDF8EF0A-E97A-11F1-AD08-E02E0B65C52E}",
+        "link_state": "up",
+        "observed_at": 1795901941941,
+        "rx_bytes": 0,
+        "tx_bytes": 0
+      },
+      {
+        "freshness": "fresh",
+        "if_kind": "ethernet",
+        "ifname": "\\DEVICE\\TCPIP_{D8A4F06B-4E60-4A18-A830-EB9AB467286B}",
+        "link_state": "up",
+        "observed_at": 1795901941941,
+        "rx_bytes": 0,
+        "tx_bytes": 0
+      },
+      {
+        "freshness": "fresh",
+        "if_kind": "tunnel",
+        "ifname": "\\DEVICE\\TCPIP_{E391B972-244B-42BC-A469-609E871B853F}",
+        "link_state": "nonoperational",
+        "observed_at": 1795901941941,
+        "rx_bytes": 0,
+        "tx_bytes": 0
+      },
+      {
+        "freshness": "fresh",
+        "if_kind": "ethernet",
+        "ifname": "\\DEVICE\\TCPIP_{EE5F2A76-E5B9-11F1-AD03-D6FDD3E3490E}",
+        "link_state": "nonoperational",
+        "observed_at": 1795901941941,
+        "rx_bytes": 40411170,
+        "tx_bytes": 45879321
+      },
+      {
+        "freshness": "fresh",
+        "if_kind": "ethernet",
+        "ifname": "\\DEVICE\\TCPIP_{EE5F2A77-E5B9-11F1-AD03-D6FDD3E3490E}",
+        "link_state": "nonoperational",
+        "observed_at": 1795901941941,
+        "rx_bytes": 40411170,
+        "tx_bytes": 45879321
+      },
+      {
+        "freshness": "fresh",
+        "if_kind": "ethernet",
+        "ifname": "\\DEVICE\\TCPIP_{F7148175-79B7-4679-806E-8AA945593321}",
+        "link_state": "nonoperational",
+        "observed_at": 1795901941941,
+        "rx_bytes": 0,
+        "tx_bytes": 0
+      }
+    ],
+    "note": "per-interface counters are never summed across interfaces",
+    "since_seconds": null,
+    "transfer_stats": []
+  },
+  "findings": [],
+  "issues": []
+}

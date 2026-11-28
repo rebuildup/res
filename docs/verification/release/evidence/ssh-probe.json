@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "environment": {
+    "device_id": "4bd34385-fd9e-425e-b7db-0054dfaea027",
+    "environment_id": "4e2d71dd-9533-4d00-a96e-24b230dea614",
+    "host_environment_id": "4e0aa12e-76cc-400f-bbc4-02aa2106d7d4",
+    "hostname": "UUU",
+    "platform": "windows",
+    "architecture": "x86_64"
+  },
+  "generated_at": "2026-11-28T21:49:54.703324200+00:00",
+  "data": {
+    "hosts": [
+      {
+        "consecutive_failures": 1,
+        "duration_ms": 3077,
+        "freshness": "fresh",
+        "host": "192.0.2.1",
+        "next_probe_at": 1795904390135,
+        "observed_at": 1795902590135,
+        "probe_kind": "ssh_exec",
+        "status": "timeout"
+      },
+      {
+        "consecutive_failures": 1,
+        "duration_ms": 90,
+        "freshness": "fresh",
+        "host": "nonexistent.invalid",
+        "next_probe_at": 1795904390225,
+        "observed_at": 1795902590225,
+        "probe_kind": "ssh_exec",
+        "status": "dns_failure"
+      }
+    ],
+    "hosts_configured": 2
+  },
+  "findings": [
+    {
+      "cli": "res ssh --host 192.0.2.1",
+      "code": "SSH_UNREACHABLE",
+      "evidence": {
+        "consecutive_failures": 1,
+        "next_probe_at": 1795904390135,
+        "status": "timeout"
+      },
+      "freshness": "fresh",
+      "message": "ssh host 192.0.2.1 unreachable: timeout",
+      "observed_at": 1795902590135,
+      "severity": "warning",
+      "target": "192.0.2.1"
+    },
+    {
+      "cli": "res ssh --host nonexistent.invalid",
+      "code": "SSH_UNREACHABLE",
+      "evidence": {
+        "consecutive_failures": 1,
+        "next_probe_at": 1795904390225,
+        "status": "dns_failure"
+      },
+      "freshness": "fresh",
+      "message": "ssh host nonexistent.invalid unreachable: dns_failure",
+      "observed_at": 1795902590225,
+      "severity": "warning",
+      "target": "nonexistent.invalid"
+    }
+  ],
+  "issues": []
+}
