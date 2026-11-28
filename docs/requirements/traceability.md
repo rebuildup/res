@@ -22,7 +22,7 @@ One row per requirement; IDs are stable — do not renumber.
 | REQ-PRN-05 | Non-invasive integration | spec §1.2, spec §9.2, in §3.2/§39 | — | AT-26, AT-28 | #6, #19 | spec 定義済み |
 | REQ-PRN-06 | Problem-oriented utility | spec §1.2, spec §5.3, in §3.2/§23 | docs/specs/context.md | AT-11 | #15 | spec 定義済み |
 | REQ-PRN-07 | Bounded consumption | spec §1.2, spec §9.3, in §3.2/§43〜44 | docs/specs/retention.md | AT-30 | #10 | spec 定義済み |
-| REQ-PRN-08 | Knowledge separation | spec §1.2, spec §8, in §3.2/§30 | — | AT-29 | #18 | spec 定義済み |
+| REQ-PRN-08 | Knowledge separation | spec §1.2, spec §8, in §3.2/§30 | aude-skills skills/resource-efficiency | AT-29 | #18 | spec 定義済み |
 | REQ-DATA-01 | SQLite を永続正本に使用 | spec §3.1, in §9 | docs/specs/configuration.md | AT-01 | #7 | spec 定義済み |
 | REQ-DATA-02 | 環境ごと単一ローカル DB | spec §3.1, in §9 | docs/specs/configuration.md | AT-01 | #7 | spec 定義済み |
 | REQ-DATA-03 | OS 標準データ/設定領域 | spec §3.1, in §9 | docs/specs/configuration.md | — | #6 | spec 定義済み |
@@ -99,10 +99,10 @@ One row per requirement; IDs are stable — do not renumber.
 | REQ-OPS-01 | setup（冪等・コンソール非表示確認） | spec §7, in §29, R8 | docs/specs/lifecycle.md, docs/specs/scheduler.md | AT-27, 補足 Phase 6 項目 | #16 | spec 定義済み |
 | REQ-OPS-02 | doctor の確認項目・副作用なし | spec §7, in §29 | docs/specs/lifecycle.md | — | #16 | spec 定義済み |
 | REQ-OPS-03 | uninstall（登録解除・データ既定保持） | spec §7, in §29 | docs/specs/lifecycle.md, docs/specs/scheduler.md | AT-26 | #16 | spec 定義済み |
-| REQ-SKL-01 | Skill 配置方針・既存調査 | spec §8, in §30 | — | AT-29 | #18 | spec 定義済み |
-| REQ-SKL-02 | Skill の目的と段階 | spec §8, in §31 | — | AT-29 | #18 | spec 定義済み |
-| REQ-SKL-03 | 必須知識領域 | spec §8, in §32 | — | AT-29 | #18 | spec 定義済み |
-| REQ-SKL-04 | Skill 構造・改善手法記述契約 | spec §8, in §33〜34 | — | AT-29 | #18 | spec 定義済み |
+| REQ-SKL-01 | Skill 配置方針・既存調査 | spec §8, in §30 | aude-skills skills/resource-efficiency | AT-29 | #18 | spec 定義済み |
+| REQ-SKL-02 | Skill の目的と段階 | spec §8, in §31 | aude-skills skills/resource-efficiency | AT-29 | #18 | spec 定義済み |
+| REQ-SKL-03 | 必須知識領域 | spec §8, in §32 | aude-skills skills/resource-efficiency | AT-29 | #18 | spec 定義済み |
+| REQ-SKL-04 | Skill 構造・改善手法記述契約 | spec §8, in §33〜34 | aude-skills skills/resource-efficiency | AT-29 | #18 | spec 定義済み |
 | REQ-TECH-01 | 採用技術スタック | spec §9.1, in §35 | ADR-0001（toolchain） | — | #6 | spec 定義済み |
 | REQ-TECH-02 | 既存ユーティリティ再利用方針 | spec §9.1, in §36 | — | — | #6 | spec 定義済み |
 | REQ-TECH-03 | コード構成・単一 crate 優先 | spec §9.1, in §37 | — | — | #6 | spec 定義済み |
