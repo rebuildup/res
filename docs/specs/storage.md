@@ -35,10 +35,13 @@ Two connection kinds, never mixed:
 - Collection never runs inside a DB transaction; observations are stored in
   one short transaction after measurement completes.
 
-## Schema (spec §3.3, `schema_meta.schema_version = 1`)
+## Schema (spec §3.3, `schema_meta.schema_version = 2`)
 
-Tables: `environment`, `observations`, `samples`, `storage_inventory`,
-`process_snapshot`, `port_snapshot`, `connectivity`, `collection_state`.
+Tables: `environment`, `observations`, `samples`, `volume_snapshot`
+(v2, Issue #9), `storage_inventory`, `process_snapshot`, `port_snapshot`,
+`connectivity`, `collection_state`. Migrations are additive
+(`CREATE TABLE IF NOT EXISTS`); v1 databases gain `volume_snapshot` on
+the next writer open.
 Logical model is fixed by spec; SQL types/indexes may evolve via additive
 migrations only.
 

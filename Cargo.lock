@@ -402,12 +402,14 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "clap",
+ "libc",
  "rusqlite",
  "serde",
  "serde_json",
  "toml",
  "uuid",
  "whoami",
+ "windows-sys",
 ]
 
 [[package]]

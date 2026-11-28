@@ -147,6 +147,21 @@ pub struct InventoryEntry {
     pub last_modified_at: Option<i64>,
 }
 
+/// One observed storage volume (REQ-SYS-01). Numeric capacity is also
+/// mirrored into `samples` for history; this row keeps descriptive fields.
+#[derive(Clone, Debug)]
+pub struct VolumeEntry {
+    /// Stable key within the observation, e.g. the mount point.
+    pub volume_key: String,
+    pub mount_point: String,
+    pub fs_type: Option<String>,
+    /// Platform volume identity (e.g. device path, volume serial).
+    pub volume_id: Option<String>,
+    pub total_bytes: Option<i64>,
+    pub available_bytes: Option<i64>,
+    pub used_bytes: Option<i64>,
+}
+
 /// One process snapshot row. Command line and environment are never stored.
 #[derive(Clone, Debug)]
 pub struct ProcessEntry {
@@ -190,6 +205,7 @@ pub struct ConnectivityResult {
 pub struct ObservationBatch {
     pub observation: Observation,
     pub samples: Vec<Sample>,
+    pub volumes: Vec<VolumeEntry>,
     pub inventory: Vec<InventoryEntry>,
     pub processes: Vec<ProcessEntry>,
     pub ports: Vec<PortEntry>,
@@ -245,4 +261,40 @@ pub struct SamplePoint {
     pub value: Option<f64>,
     pub unit: Option<String>,
     pub quality: Option<String>,
+}
+
+/// Aggregate statistics over sample points in a window (REQ-SYS-04).
+#[derive(Clone, Debug)]
+pub struct SampleStats {
+    pub count: u64,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    /// Arithmetic mean of sample values — NOT time-weighted (spec §5.3).
+    pub avg: Option<f64>,
+    pub first_value: Option<f64>,
+    pub last_value: Option<f64>,
+    pub first_at: Option<i64>,
+    pub last_at: Option<i64>,
+}
+
+impl SampleStats {
+    /// Period change = last - first observed value.
+    pub fn delta(&self) -> Option<f64> {
+        match (self.first_value, self.last_value) {
+            (Some(a), Some(b)) => Some(b - a),
+            _ => None,
+        }
+    }
+}
+
+/// Read model of a `volume_snapshot` row.
+#[derive(Clone, Debug)]
+pub struct VolumeRow {
+    pub volume_key: String,
+    pub mount_point: String,
+    pub fs_type: Option<String>,
+    pub volume_id: Option<String>,
+    pub total_bytes: Option<i64>,
+    pub available_bytes: Option<i64>,
+    pub used_bytes: Option<i64>,
 }

@@ -1,0 +1,75 @@
+# Diagnostics contract
+
+Implements: `REQ-DIA-01`..`REQ-DIA-05` (initial rule set).
+Source: `docs/requirements/spec.md` §5.1, §20 (input doc); review R9.
+
+Diagnostics are derived deterministically from stored observations and
+config thresholds at query time — nothing is persisted (spec §3.3).
+No rule engine or DSL: rules are typed functions in `src/diagnostics/`.
+
+## Finding shape (REQ-DIA-01)
+
+```json
+{
+  "code": "DISK_LOW",
+  "severity": "info|warning|critical",
+  "target": "C:\\",
+  "observed_at": 1730000000000,
+  "freshness": "fresh|stale|unknown",
+  "evidence": { },
+  "message": "human-readable fact",
+  "cli": "res disk --volume C:\\"
+}
+```
+
+`evidence` carries observed facts only; `message` never asserts causality
+(REQ-DIA-05). `cli` is a read command suggestion, never an action.
+Severity order: `info` < `warning` < `critical`; output is sorted by
+severity desc, then code, then target.
+
+## Freshness boundary
+
+`fresh` = newest *successful* observation is at most
+`2 × interval_seconds` old (one missed period plus scheduler jitter);
+older = `stale`; never observed = `unknown`. See `freshness.rs`.
+
+## Implemented codes (this Work Unit)
+
+| Code | Severity | Rule |
+| --- | --- | --- |
+| `DISK_CRITICAL` | critical | volume `available_bytes` ≤ crit threshold |
+| `DISK_LOW` | warning | volume `available_bytes` ≤ warn threshold |
+| `MEMORY_LOW` | warning/critical | `memory.available_bytes` ≤ thresholds |
+| `CPU_SUSTAINED_HIGH` | warning | see below |
+| `DATA_STALE` | warning | successful data older than stale boundary, or no success and stale attempts |
+| `COLLECTION_FAILED` | warning | newest attempt outcome = `failed` |
+| `DISK_DECLINING` | info | `storage.available_bytes` dropped ≥ 1 GiB over trailing 24 h (≥2 samples) |
+
+Thresholds (config `thresholds.*`, REQ-DIA-04):
+
+- Disk warn: `available ≤ 20 GiB` **or** `≤ 10%`; crit: `≤ 5 GiB` **or**
+  `≤ 2%`. The absolute-GiB arm applies only when `total ≥ 4 × threshold`
+  so small system partitions are not judged by dev-volume absolutes.
+- Memory warn: `available ≤ 2 GiB` **or** `≤ 10%`; crit: `≤ 512 MiB`
+  **or** `≤ 3%`, same 4× guard.
+- CPU: `cpu.usage_pct ≥ sustained_pct` (default 85%) for the newest
+  `sustained_observations` (default 3) sample points, **all** within
+  `stale_after` of now **and** every adjacent `observed_at` gap ≤
+  `interval_seconds × max_gap_interval_multiple` (default 2). Any stale
+  point, large gap (sleep/missed run/failure), sub-threshold value, or
+  fewer points → no finding. This is the R9 continuity condition; a
+  regression test covers the gap case.
+
+## Not yet implemented (later Work Units)
+
+`LARGE_BUILD_ARTIFACTS`, `LARGE_CACHE` (need inventory, #12),
+`SSH_UNREACHABLE`, `SSH_AUTH_FAILED` (#13), `PORT_IN_USE` (#11),
+`INVENTORY_INCOMPLETE` (#12), `HOST_CAPACITY_UNKNOWN` (#14). The full
+code list remains `REQ-DIA-03`; `diagnostics::CODES` lists what is live.
+
+## Surfacing
+
+`res status` emits all findings; `disk`/`cpu`/`memory` emit their
+domain's subset (`DISK_*`, `CPU_*`+staleness, `MEMORY_*`+staleness).
+Human output prints `[severity] CODE: message`; `--json` puts findings
+in the envelope's `findings` array.

@@ -354,7 +354,7 @@ pub fn run_command(
         }
     }
 
-    let db = Db::open_writer(&dirs.db_path())
+    let mut db = Db::open_writer(&dirs.db_path())
         .map_err(|e| Failure::new(crate::storage::exit_code_for(&e), e.to_string()))?;
 
     // Environment registration (1 DB = 1 environment).
@@ -375,28 +375,37 @@ pub fn run_command(
     db.register_environment(&env)
         .map_err(|e| Failure::new(crate::storage::exit_code_for(&e), e.to_string()))?;
 
-    let _ = trigger;
-    let categories = storage_categories(selection);
-
     // Collector implementations register here as their Work Units land.
-    // Until then each enabled category reports that no collector exists.
+    // The `system` collector is live (Issue #9); others report that no
+    // collector exists yet.
+    let categories = storage_categories(selection);
     let outcomes: Vec<CollectOutcome> = categories
         .into_iter()
-        .map(|cat| {
-            let sched = schedule(&cfg, cat);
-            if !sched.enabled {
-                CollectOutcome {
-                    category: cat,
-                    action: Action::SkippedNotDue,
-                    observation_id: None,
-                    error: Some("category disabled".to_string()),
-                }
-            } else {
-                CollectOutcome {
-                    category: cat,
-                    action: Action::SkippedNotDue,
-                    observation_id: None,
-                    error: Some("no collector implemented".to_string()),
+        .map(|cat| match cat {
+            Category::System => run_category(
+                &mut db,
+                &dirs.locks_dir(),
+                &cfg,
+                cat,
+                trigger,
+                crate::system::collector::observe_system,
+            ),
+            _ => {
+                let sched = schedule(&cfg, cat);
+                if !sched.enabled {
+                    CollectOutcome {
+                        category: cat,
+                        action: Action::SkippedNotDue,
+                        observation_id: None,
+                        error: Some("category disabled".to_string()),
+                    }
+                } else {
+                    CollectOutcome {
+                        category: cat,
+                        action: Action::SkippedNotDue,
+                        observation_id: None,
+                        error: Some("no collector implemented".to_string()),
+                    }
                 }
             }
         })

@@ -5,7 +5,7 @@ implementation contracts, acceptance conditions, and GitHub Issues.
 One row per requirement; IDs are stable — do not renumber.
 
 - 設計参照: `spec.md` の章・入力資料の章番号、または `docs/adr/`。
-- 契約 (`docs/specs/`): 実装契約ファイルは各実装 Issue で作成する。現存: `cli.md`・`configuration.md`（Issue #6）、`storage.md`（Issue #7）、`collector.md`・`refresh.md`（Issue #8）。
+- 契約 (`docs/specs/`): 実装契約ファイルは各実装 Issue で作成する。現存: `cli.md`・`configuration.md`（Issue #6）、`storage.md`（Issue #7）、`collector.md`・`refresh.md`（Issue #8）、`system-collector.md`・`read-queries.md`・`diagnostics.md`（Issue #9）。
 - 受入条件: `spec.md` 第 10 章の `AT-xx`。
 - Issue: Work Unit Issue（#6〜#19、Issue #3 で登録・依存関係設定済み）への割当。複数 Issue に跨る要求は主担当を先に記す。
 
@@ -46,10 +46,10 @@ One row per requirement; IDs are stable — do not renumber.
 | REQ-COL-05 | 計測回数のエージェント数非依存 | spec §4.2, in §14 | docs/specs/collector.md | AT-03, AT-30 | #8 | spec 定義済み |
 | REQ-COL-06 | スリープ/復帰時の欠落扱い | spec §4.2, in §14 | docs/specs/collector.md | — | #8 | spec 定義済み |
 | REQ-COL-07 | スケジューリング負荷・常駐サービス不要 | spec §4.2, in §14 | docs/specs/collector.md | AT-30 | #8 | spec 定義済み |
-| REQ-SYS-01 | ストレージ観測対象と範囲 | spec §4.3, in §15 | — | AT-13 | #9 | spec 定義済み |
-| REQ-SYS-02 | CPU 観測・カウンター差分 | spec §4.3, in §15 | — | AT-10, AT-13 | #9 | spec 定義済み |
-| REQ-SYS-03 | メモリ観測・OS 別意味区別 | spec §4.3, in §15 | — | AT-10, AT-13 | #9 | spec 定義済み |
-| REQ-SYS-04 | 時系列集計の取得可能性 | spec §4.3, in §15 | — | AT-13 | #9 | spec 定義済み |
+| REQ-SYS-01 | ストレージ観測対象と範囲 | spec §4.3, in §15 | docs/specs/system-collector.md | AT-13 | #9 | spec 定義済み |
+| REQ-SYS-02 | CPU 観測・カウンター差分 | spec §4.3, in §15 | docs/specs/system-collector.md | AT-10, AT-13 | #9 | spec 定義済み |
+| REQ-SYS-03 | メモリ観測・OS 別意味区別 | spec §4.3, in §15 | docs/specs/system-collector.md | AT-10, AT-13 | #9 | spec 定義済み |
+| REQ-SYS-04 | 時系列集計の取得可能性 | spec §4.3, in §15 | docs/specs/system-collector.md | AT-13 | #9 | spec 定義済み |
 | REQ-RUN-01 | プロセス観測項目・権限非必須 | spec §4.4, in §16 | — | AT-10, AT-14 | #11 | spec 定義済み |
 | REQ-RUN-02 | プロセス診断の問い合わせ | spec §4.4, in §16 | — | — | #11 | spec 定義済み |
 | REQ-RUN-03 | ポート観測・所有者確認 | spec §4.4, in §16 | — | AT-14 | #11 | spec 定義済み |
@@ -73,13 +73,13 @@ One row per requirement; IDs are stable — do not renumber.
 | REQ-WSL-03 | VHDX 容量関連付け | spec §4.7, in §19 | — | AT-17 | #14 | spec 定義済み |
 | REQ-WSL-04 | 二重計測防止・取得時刻分離 | spec §4.7, in §19 | — | AT-17 | #14 | spec 定義済み |
 | REQ-WSL-05 | 停止中 WSL の強制起動禁止 | spec §4.7, in §19 | — | — | #14 | spec 定義済み |
-| REQ-DIA-01 | 診断結果の構造（code/severity/target/...） | spec §5.1, in §20 | — | AT-08, AT-20 | #9, #15 | spec 定義済み |
-| REQ-DIA-02 | severity 3 値・鮮度分離 | spec §5.1, in §20 | — | AT-08 | #9, #15 | spec 定義済み |
-| REQ-DIA-03 | 初期診断コード一覧 | spec §5.1, in §20 | — | AT-20 | #9, #15 | spec 定義済み |
-| REQ-DIA-04 | 初期閾値・CPU 連続性条件 | spec §5.1, in §20, R9 | — | AT-20, 補足診断テスト | #9, #15 | spec 定義済み |
-| REQ-DIA-05 | 事実と候補の区別 | spec §5.1, in §20 | — | AT-11 | #9, #15 | spec 定義済み |
-| REQ-CLI-01 | 読み取り系の非計測・非変更 | spec §5.2, in §21.3 | — | AT-02, AT-21 | #9 | spec 定義済み |
-| REQ-CLI-02 | 共通オプション・コマンド別引数 | spec §5.2, in §21.4 | — | AT-13, AT-14 | #9, #11, #12, #13 | spec 定義済み |
+| REQ-DIA-01 | 診断結果の構造（code/severity/target/...） | spec §5.1, in §20 | docs/specs/diagnostics.md | AT-08, AT-20 | #9, #15 | spec 定義済み |
+| REQ-DIA-02 | severity 3 値・鮮度分離 | spec §5.1, in §20 | docs/specs/diagnostics.md | AT-08 | #9, #15 | spec 定義済み |
+| REQ-DIA-03 | 初期診断コード一覧 | spec §5.1, in §20 | docs/specs/diagnostics.md | AT-20 | #9, #15 | spec 定義済み |
+| REQ-DIA-04 | 初期閾値・CPU 連続性条件 | spec §5.1, in §20, R9 | docs/specs/diagnostics.md | AT-20, 補足診断テスト | #9, #15 | spec 定義済み |
+| REQ-DIA-05 | 事実と候補の区別 | spec §5.1, in §20 | docs/specs/diagnostics.md | AT-11 | #9, #15 | spec 定義済み |
+| REQ-CLI-01 | 読み取り系の非計測・非変更 | spec §5.2, in §21.3 | docs/specs/read-queries.md | AT-02, AT-21 | #9 | spec 定義済み |
+| REQ-CLI-02 | 共通オプション・コマンド別引数 | spec §5.2, in §21.4 | docs/specs/read-queries.md + docs/specs/cli.md | AT-13, AT-14 | #9, #11, #12, #13 | spec 定義済み |
 | REQ-CLI-03 | refresh の対象・重複防止・`--force` なし | spec §5.2, in §21.5 | docs/specs/refresh.md | AT-07, AT-32 | #8 | spec 定義済み |
 | REQ-CLI-04 | 終了コード契約 | spec §5.2, in §21.6 | docs/specs/cli.md | AT-32 | #6 | spec 定義済み |
 | REQ-CLI-05 | 出力経路・JSON 純粋性・refresh `action` | spec §5.2, in §21.7/§22, R6 | docs/specs/cli.md | AT-32 | #6, #8 | spec 定義済み |
@@ -110,6 +110,6 @@ One row per requirement; IDs are stable — do not renumber.
 | REQ-SEC-02 | 機密情報非保存・通知最小化 | spec §9.2, in §40 | — | AT-25 | #7, #11, #17 | spec 定義済み |
 | REQ-SEC-03 | 非信頼データの扱い | spec §9.2, in §41 | docs/specs/cli.md | AT-25 | #6, #15 | spec 定義済み |
 | REQ-SEC-04 | 障害分離 | spec §9.2, in §42 | — | AT-23, AT-26 | #19 | spec 定義済み |
-| REQ-PERF-01 | 性能・運用予算 | spec §9.3, in §43 | — | AT-30 | #9, #19 | spec 定義済み |
+| REQ-PERF-01 | 性能・運用予算 | spec §9.3, in §43 | docs/specs/system-collector.md + docs/specs/collector.md | AT-30 | #9, #19 | spec 定義済み |
 | REQ-PERF-02 | 累積コスト測定 | spec §9.3, in §44 | — | AT-30 | #19 | spec 定義済み |
 | REQ-PERF-03 | 計測回数のスケーラビリティ | spec §9.3, in §45 | — | AT-03, AT-30 | #19 | spec 定義済み |

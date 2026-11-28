@@ -5,7 +5,7 @@ use rusqlite::Connection;
 use super::StorageResult;
 
 /// On-disk schema version. Bump on any DDL change; migrations are additive.
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 2;
 
 const SCHEMA_V1: &str = "
 CREATE TABLE IF NOT EXISTS environment (
@@ -117,9 +117,29 @@ INSERT OR IGNORE INTO schema_meta (key, value)
     VALUES ('schema_version', '1');
 ";
 
+/// v2: per-observation volume metadata (REQ-SYS-01). Numeric capacity is
+/// also stored as `samples` for history; this table keeps the descriptive
+/// fields (mount point, fs type, volume identity) that samples cannot hold.
+const SCHEMA_V2: &str = "
+CREATE TABLE IF NOT EXISTS volume_snapshot (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    observation_id TEXT NOT NULL REFERENCES observations(observation_id),
+    volume_key     TEXT NOT NULL,
+    mount_point    TEXT NOT NULL,
+    fs_type        TEXT,
+    volume_id      TEXT,
+    total_bytes    INTEGER,
+    available_bytes INTEGER,
+    used_bytes     INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_volume_obs ON volume_snapshot (observation_id);
+";
+
 /// Apply pending migrations. Writer connections only.
 pub(crate) fn migrate(conn: &Connection) -> StorageResult<()> {
     conn.execute_batch(SCHEMA_V1)
+        .map_err(|e| super::StorageError::Migration(e.to_string()))?;
+    conn.execute_batch(SCHEMA_V2)
         .map_err(|e| super::StorageError::Migration(e.to_string()))?;
     conn.execute(
         "INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('schema_version', ?1)",

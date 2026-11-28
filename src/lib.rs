@@ -1,6 +1,10 @@
 pub mod cli;
 pub mod collector;
+pub mod commands;
 pub mod config;
+pub mod diagnostics;
+pub mod freshness;
 pub mod output;
 pub mod paths;
 pub mod storage;
+pub mod system;
