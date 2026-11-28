@@ -15,10 +15,8 @@ into one document.
 
 ## Status
 
-- `input/` — awaiting upload of the two source documents (product concept /
-  technical spec / implementation plan, third revision; third-party review,
-  READY WITH CHANGES, 9 findings). See `input/README.md`.
-- `spec.md`, `review/`, `traceability.md` — pending until inputs land.
+- `input/` — the two source documents are available on ticket branch `2` in Draft PR #5; see [input/README.md](input/README.md).
+- `spec.md`, `review/`, `traceability.md` — pending canonicalization in [Issue #2](https://github.com/rebuildup/res/issues/2).
 
 Product definition and non-goals are fixed by the input materials and must be
 preserved verbatim in intent; scope expansion into execution wrappers,
