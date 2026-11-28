@@ -5,5 +5,9 @@ Each contract file names the `REQ-*` IDs it implements and the acceptance
 conditions that verify it. Do not restate requirements prose here; reference
 the requirement IDs.
 
-Contract files are created by the implementation Issues derived in Issue #3;
-none exist yet.
+Contract files are created by the implementation Issues derived in Issue #3.
+
+| File | Scope | Issue |
+| --- | --- | --- |
+| `cli.md` | Command surface, options, exit codes, JSON envelope, output sanitization | #6 |
+| `configuration.md` | Config schema, OS data/config dirs, data layout, path expansion, identity | #6 |
