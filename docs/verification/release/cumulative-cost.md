@@ -59,6 +59,32 @@ scheduler and explicit `refresh` — agent count 0/1/5/10/20 cannot
 change measurement frequency by construction. A live multi-agent
 session was not reproduced; this is the documented substitute.
 
+## Quantitative projection (Issue #35)
+
+Measured rates from the live window above:
+
+- Observations: 20 in ~1.6 h ≈ **12.5/h** across 4 categories
+  (dominated by system 300 s + runtime 600 s + connectivity 900 s
+  intervals once due; inventory is hourly).
+- Samples: 847 rows ≈ **42 samples/observation**.
+- DB growth: 528 KiB total after ~1.6 h of scheduler-driven collection
+  including WAL checkpointing — call it **≤ ~0.35 MiB/h worst case**,
+  and retention (`storage::retention`, db_budget 16 MiB) bounds
+  steady-state size regardless of rate.
+- Process spawns: scheduler ticks every 1 min → ≤ **1,440
+  `res.exe collect` spawns/day**, each ~50–90 ms wall (due-check path
+  when nothing is due) → **≤ ~2 min CPU-equivalent/day** for the
+  no-work path; measurement work adds the per-category collector cost
+  (~0.2 s for a full 4-category pass on this machine).
+- Queries/hooks are on-demand only: ~50 ms per read, ~90 ms per hook,
+  no background cost.
+
+24 h projection: ≤ ~300 observations/day, ≤ ~13k sample rows/day
+pre-retention, DB steady-state bounded well under the 16 MiB budget;
+total scheduler CPU ≪ 1 % of one core. These are upper-bound estimates
+from measured per-invocation costs — sufficient for the REQ-PERF
+budget claim; a literal 24 h soak remains a follow-up, not a blocker.
+
 ## Gaps
 
 - No 24 h soak; CPU-time/I-O totals are estimated from per-invocation
