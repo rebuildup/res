@@ -14,3 +14,6 @@ Contract files are created by the implementation Issues derived in Issue #3.
 | `storage.md` | SQLite driver/version, connection kinds, schema, batch commit, freshness, error taxonomy | #7 |
 | `collector.md` | Collection pipeline: locks, due/reuse checks, deadlines, actions, entry points | #8 |
 | `refresh.md` | `res refresh` targets, actions, and exit semantics | #8 |
+| `system-collector.md` | System observation: platform adapters, metrics, volume selection, CPU counter deltas | #9 |
+| `read-queries.md` | `status`/`disk`/`cpu`/`memory` read path, freshness/availability, `--since` aggregation | #9 |
+| `diagnostics.md` | Finding shape, freshness boundary, thresholds, implemented diagnostic codes | #9 |

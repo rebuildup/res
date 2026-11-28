@@ -1,0 +1,73 @@
+# System Collector contract
+
+Implements: `REQ-SYS-01`..`REQ-SYS-04`, `REQ-COL-02` (read path),
+`REQ-PERF-01` (system deadline budget). Source: `docs/requirements/spec.md`
+§4.1, §4.3, §15 (input doc); review dispositions R5 (WSL boundary), R9.
+
+## Scope
+
+One `system`-category observation per run covering CPU, memory, and local
+storage volumes. Runs only via `res collect`/`res refresh` — read commands
+never trigger it.
+
+## Platform adapters (`src/system/`)
+
+| Platform | CPU | Memory | Volumes |
+| --- | --- | --- | --- |
+| Windows | `GetSystemTimes` cumulative counters | `GlobalMemoryStatusEx` | `GetLogicalDrives` + `DRIVE_FIXED` filter + `GetVolumeInformationW`/`GetDiskFreeSpaceExW` |
+| Linux/WSL2 | `/proc/stat` aggregate | `/proc/meminfo` (+ `/proc/pressure/memory` PSI `some avg10` when present) | `/proc/mounts` + `statvfs`, local FS whitelist |
+| other | reported unavailable | reported unavailable | reported unavailable |
+
+Unavailable metrics are stored as NULL samples — never zero
+(REQ-DATA-13). A fully failed probe returns `ObserveError` so the
+framework records a `failed` observation.
+
+### Volume selection (REQ-SYS-01)
+
+- Windows: `DRIVE_FIXED` only. Removable/network drives are excluded.
+- Linux/WSL2: filesystem-type whitelist (`ext*`, `xfs`, `btrfs`, `f2fs`,
+  `zfs`, `vfat`, `msdos`, `ntfs*`, `exfat`). `tmpfs`/`overlay`/`drvfs`/`9p`/
+  `squashfs` and other pseudo or interop filesystems are excluded — WSL
+  does not re-collect Windows host drives (REQ-WSL-04). One entry per
+  backing device (bind mounts share capacity).
+- Per-volume `statvfs` failure is recorded in `volume_errors` and makes
+  the batch `partial`, not failed.
+
+### CPU (REQ-SYS-02)
+
+Cumulative counters are stored as `cpu.counter.total`/`cpu.counter.idle`
+samples (unit `ticks`; platform-dependent tick size — only deltas are
+meaningful). `cpu.usage_pct` is computed at collect time from the
+previous committed counters read back via a query connection. No
+previous counters or a counter reset → `cpu.usage_pct` is NULL
+(unavailable), never 0. No sleeping or long waits.
+
+Other CPU samples: `cpu.logical_count`, `cpu.load_1m/5m/15m`
+(`/proc/loadavg`; NULL on Windows).
+
+### Memory (REQ-SYS-03)
+
+`memory.total_bytes`, `memory.available_bytes`, `memory.swap_total_bytes`,
+`memory.swap_available_bytes`, `memory.used_pct` (derived), and
+`memory.pressure_avg10` (Linux PSI only). Semantics of `available`
+differ per OS and are documented per adapter; Windows swap figures are
+the page-file remainder, an approximation.
+
+### Storage samples
+
+Per volume (`resource_key` = mount point): `storage.total_bytes`,
+`storage.available_bytes`, `storage.used_bytes`. Descriptive fields
+(mount point, fs type, volume id) persist in `volume_snapshot`
+(schema v2) because `samples` cannot hold strings.
+
+## Outcome
+
+`success` when all sections probed cleanly; `partial` when any section
+failed, any volume failed, the deadline was hit, or no volumes were
+found. Deadline overrun downgrades `success` → `partial`
+(`error_code=deadline_exceeded`).
+
+## Retention
+
+All system samples are numeric timeseries → 7-day retention per
+REQ-DATA-14 (enforced by the retention Work Unit, Issue #10).

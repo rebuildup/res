@@ -25,6 +25,10 @@ fn run(cli: Cli) -> AppResult<ExitCode> {
             args.category.or(Some(res::cli::CollectionCategory::System)),
             Trigger::Manual,
         ),
+        Command::Status => res::commands::run_status(cli.json),
+        Command::Disk(args) => res::commands::run_disk(cli.json, &args),
+        Command::Cpu(args) => res::commands::run_cpu(cli.json, &args),
+        Command::Memory(args) => res::commands::run_memory(cli.json, &args),
         _ => Err(Failure::runtime("command is not implemented yet")),
     }
 }

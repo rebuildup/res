@@ -150,6 +150,29 @@ impl Db {
         {
             let mut stmt = tx
                 .prepare(
+                    "INSERT INTO volume_snapshot
+                     (observation_id, volume_key, mount_point, fs_type,
+                      volume_id, total_bytes, available_bytes, used_bytes)
+                     VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
+                )
+                .map_err(StorageError::from)?;
+            for v in &batch.volumes {
+                stmt.execute(params![
+                    obs.observation_id,
+                    v.volume_key,
+                    v.mount_point,
+                    v.fs_type,
+                    v.volume_id,
+                    v.total_bytes,
+                    v.available_bytes,
+                    v.used_bytes
+                ])
+                .map_err(StorageError::from)?;
+            }
+        }
+        {
+            let mut stmt = tx
+                .prepare(
                     "INSERT INTO storage_inventory
                      (observation_id, root_key, path, category,
                       apparent_bytes, allocated_bytes, size_quality,
@@ -407,6 +430,215 @@ impl Db {
                     value: r.get(3)?,
                     unit: r.get(4)?,
                     quality: r.get(5)?,
+                })
+            })
+            .map_err(StorageError::from)?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(StorageError::from)
+    }
+
+    /// Newest observation that actually carries data (`success`/`partial`),
+    /// regardless of what the latest *attempt* was. Read paths use this so
+    /// a failed latest run does not hide the last good snapshot.
+    pub fn latest_data_observation(
+        &self,
+        category: Category,
+        scope_key: &str,
+    ) -> StorageResult<Option<ObservationRow>> {
+        self.conn
+            .query_row(
+                "SELECT observation_id, category, scope_key, started_at,
+                        finished_at, outcome, error_code, duration_ms
+                 FROM observations
+                 WHERE category=?1 AND scope_key=?2
+                   AND outcome IN ('success','partial')
+                 ORDER BY started_at DESC, finished_at DESC
+                 LIMIT 1",
+                params![category.as_str(), scope_key],
+                |r| {
+                    Ok(ObservationRow {
+                        observation_id: r.get(0)?,
+                        category: Category::parse(&r.get::<_, String>(1)?)
+                            .unwrap_or(Category::System),
+                        scope_key: r.get(2)?,
+                        started_at: r.get(3)?,
+                        finished_at: r.get(4)?,
+                        outcome: Outcome::parse(&r.get::<_, String>(5)?).unwrap_or(Outcome::Failed),
+                        error_code: r.get(6)?,
+                        duration_ms: r.get(7)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(StorageError::from)
+    }
+
+    /// Volume rows of one observation.
+    pub fn volume_snapshots(&self, observation_id: &str) -> StorageResult<Vec<VolumeRow>> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT volume_key, mount_point, fs_type, volume_id,
+                        total_bytes, available_bytes, used_bytes
+                 FROM volume_snapshot WHERE observation_id=?1
+                 ORDER BY mount_point",
+            )
+            .map_err(StorageError::from)?;
+        let rows = stmt
+            .query_map(params![observation_id], |r| {
+                Ok(VolumeRow {
+                    volume_key: r.get(0)?,
+                    mount_point: r.get(1)?,
+                    fs_type: r.get(2)?,
+                    volume_id: r.get(3)?,
+                    total_bytes: r.get(4)?,
+                    available_bytes: r.get(5)?,
+                    used_bytes: r.get(6)?,
+                })
+            })
+            .map_err(StorageError::from)?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(StorageError::from)
+    }
+
+    /// Volume rows of the latest observation for (category, scope).
+    pub fn latest_volumes(
+        &self,
+        category: Category,
+        scope_key: &str,
+    ) -> StorageResult<Vec<VolumeRow>> {
+        let Some(obs) = self.latest_observation(category, scope_key)? else {
+            return Ok(Vec::new());
+        };
+        self.volume_snapshots(&obs.observation_id)
+    }
+
+    /// Aggregate stats for one metric (optionally one resource) over
+    /// `observed_at >= since_ms` (REQ-SYS-04). `None` when no points exist.
+    pub fn sample_stats(
+        &self,
+        metric: &str,
+        resource_key: Option<&str>,
+        since_ms: i64,
+    ) -> StorageResult<Option<SampleStats>> {
+        let row = self
+            .conn
+            .query_row(
+                "SELECT count(value), min(value), max(value), avg(value),
+                        min(observed_at), max(observed_at)
+                 FROM samples
+                 WHERE metric=?1 AND observed_at>=?2
+                   AND (?3 IS NULL OR resource_key=?3)",
+                params![metric, since_ms, resource_key],
+                |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, Option<f64>>(1)?,
+                        r.get::<_, Option<f64>>(2)?,
+                        r.get::<_, Option<f64>>(3)?,
+                        r.get::<_, Option<i64>>(4)?,
+                        r.get::<_, Option<i64>>(5)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(StorageError::from)?;
+        let Some((count, min, max, avg, first_at, last_at)) = row else {
+            return Ok(None);
+        };
+        if count == 0 {
+            return Ok(None);
+        }
+        // First/last values by observed_at for the period delta.
+        let first_value = self
+            .conn
+            .query_row(
+                "SELECT value FROM samples
+                 WHERE metric=?1 AND observed_at>=?2
+                   AND (?3 IS NULL OR resource_key=?3)
+                 ORDER BY observed_at ASC, id ASC LIMIT 1",
+                params![metric, since_ms, resource_key],
+                |r| r.get::<_, Option<f64>>(0),
+            )
+            .optional()
+            .map_err(StorageError::from)?
+            .flatten();
+        let last_value = self
+            .conn
+            .query_row(
+                "SELECT value FROM samples
+                 WHERE metric=?1 AND observed_at>=?2
+                   AND (?3 IS NULL OR resource_key=?3)
+                 ORDER BY observed_at DESC, id DESC LIMIT 1",
+                params![metric, since_ms, resource_key],
+                |r| r.get::<_, Option<f64>>(0),
+            )
+            .optional()
+            .map_err(StorageError::from)?
+            .flatten();
+        Ok(Some(SampleStats {
+            count: count as u64,
+            min,
+            max,
+            avg,
+            first_value,
+            last_value,
+            first_at,
+            last_at,
+        }))
+    }
+
+    /// Per-resource stats for one metric over a window (e.g. disk history
+    /// per volume).
+    pub fn sample_stats_by_resource(
+        &self,
+        metric: &str,
+        since_ms: i64,
+    ) -> StorageResult<Vec<(String, SampleStats)>> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT resource_key FROM samples
+                 WHERE metric=?1 AND observed_at>=?2
+                 GROUP BY resource_key",
+            )
+            .map_err(StorageError::from)?;
+        let keys: Vec<String> = stmt
+            .query_map(params![metric, since_ms], |r| r.get(0))
+            .map_err(StorageError::from)?
+            .collect::<Result<_, _>>()
+            .map_err(StorageError::from)?;
+        let mut out = Vec::with_capacity(keys.len());
+        for key in keys {
+            if let Some(stats) = self.sample_stats(metric, Some(&key), since_ms)? {
+                out.push((key, stats));
+            }
+        }
+        Ok(out)
+    }
+
+    /// All `collection_state` rows (status overview).
+    pub fn all_collection_states(&self) -> StorageResult<Vec<CollectionState>> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT category, scope_key, last_attempt_at, last_success_at,
+                        latest_observation_id, last_outcome, next_due_at
+                 FROM collection_state ORDER BY category, scope_key",
+            )
+            .map_err(StorageError::from)?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok(CollectionState {
+                    category: Category::parse(&r.get::<_, String>(0)?).unwrap_or(Category::System),
+                    scope_key: r.get(1)?,
+                    last_attempt_at: r.get(2)?,
+                    last_success_at: r.get(3)?,
+                    latest_observation_id: r.get(4)?,
+                    last_outcome: r
+                        .get::<_, Option<String>>(5)?
+                        .and_then(|s| Outcome::parse(&s)),
+                    next_due_at: r.get(6)?,
                 })
             })
             .map_err(StorageError::from)?;
