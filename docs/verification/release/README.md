@@ -41,8 +41,9 @@ unverified is claimed as passed.
   conditions
 - `coverage.md` — OS × agent-runtime support reconciliation (Issue #35)
 - `distribution.md` — install/update/uninstall/plugin/dotfiles paths
-- `skill-eval.md` — AT-29 evaluation at pinned aude-skills SHA +
-  formal distribution path
+- `skill-eval.md` — AT-29 structural + real-use evaluation of
+  resource-efficiency at pinned aude-skills SHA + formal distribution
+  path
 - `deployment.md` — per-device CLI/Collector/Plugin installation and
   autonomous operation status (Issue #40)
 - `evidence/` — raw outputs referenced above
