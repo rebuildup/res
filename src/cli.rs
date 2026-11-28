@@ -49,6 +49,8 @@ pub enum Command {
     Setup,
     /// Remove scheduler registration; keep data by default.
     Uninstall(UninstallArgs),
+    /// Internal entry point invoked by agent-runtime hooks.
+    Hook(HookArgs),
     /// Internal entry point invoked by the OS scheduler.
     Collect(CollectArgs),
 }
@@ -134,6 +136,13 @@ pub struct CollectArgs {
     /// Restrict collection to a single category; default runs all due categories.
     #[arg(value_enum)]
     pub category: Option<CollectionCategory>,
+}
+
+#[derive(Args)]
+pub struct HookArgs {
+    /// Runtime adapter: claude-code | plain.
+    #[arg(value_parser = ["claude-code", "plain"])]
+    pub runtime: String,
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
