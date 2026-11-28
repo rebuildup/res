@@ -48,7 +48,7 @@ pub enum Command {
     /// Initialize settings, data area, scheduler registration.
     Setup,
     /// Remove scheduler registration; keep data by default.
-    Uninstall,
+    Uninstall(UninstallArgs),
     /// Internal entry point invoked by the OS scheduler.
     Collect(CollectArgs),
 }
@@ -113,6 +113,14 @@ pub struct SshArgs {
 
 #[derive(Args)]
 pub struct ContextArgs {}
+
+#[derive(Args)]
+pub struct UninstallArgs {
+    /// Also delete the data directory (state DB, locks, ephemeral state).
+    /// The config file is always kept.
+    #[arg(long)]
+    pub delete_data: bool,
+}
 
 #[derive(Args)]
 pub struct RefreshArgs {

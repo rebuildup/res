@@ -39,7 +39,7 @@ One row per requirement; IDs are stable — do not renumber.
 | REQ-DATA-14 | 保持方針・時系列対象限定 | spec §3.5, in §13 | docs/specs/retention.md | AT-22 | #10 | spec 定義済み |
 | REQ-DATA-15 | 容量予算 16/32 MiB・ログ/一時ファイル制限 | spec §3.5, in §13 | docs/specs/retention.md | AT-30 | #10 | spec 定義済み |
 | REQ-DATA-16 | 保持管理・VACUUM 禁止・容量逼迫フェイルセーフ | spec §3.5, in §13, R3 | docs/specs/retention.md | AT-22, AT-24 | #10 | spec 定義済み |
-| REQ-COL-01 | OS スケジューラー起動・エージェント非依存 | spec §4.2, in §14 | docs/specs/collector.md | AT-01 | #8, #16 | spec 定義済み |
+| REQ-COL-01 | OS スケジューラー起動・エージェント非依存 | spec §4.2, in §14 | docs/specs/collector.md, docs/specs/scheduler.md | AT-01 | #8, #16 | spec 定義済み |
 | REQ-COL-02 | 参照の副作用なし・SWR 不採用 | spec §4.2, in §14 | docs/specs/collector.md | AT-02 | #8 | spec 定義済み |
 | REQ-COL-03 | 明示 refresh・重複防止・最小間隔 | spec §4.2, in §14 | docs/specs/collector.md | AT-07, AT-32 | #8 | spec 定義済み |
 | REQ-COL-04 | カテゴリ別 Collector 排他 | spec §4.2, in §14 | docs/specs/collector.md | AT-07 | #8 | spec 定義済み |
@@ -96,9 +96,9 @@ One row per requirement; IDs are stable — do not renumber.
 | REQ-PLG-10 | Fail-open | spec §6, in §26 | — | AT-26 | #17 | spec 定義済み |
 | REQ-CFG-01 | TOML 設定スキーマ | spec §7, in §27 | docs/specs/configuration.md | AT-27 | #6 | spec 定義済み |
 | REQ-CFG-02 | 設定管理（不正報告・秘密非保存・版管理） | spec §7, in §28 | docs/specs/configuration.md | AT-25 | #6 | spec 定義済み |
-| REQ-OPS-01 | setup（冪等・コンソール非表示確認） | spec §7, in §29, R8 | — | AT-27, 補足 Phase 6 項目 | #16 | spec 定義済み |
-| REQ-OPS-02 | doctor の確認項目・副作用なし | spec §7, in §29 | — | — | #16 | spec 定義済み |
-| REQ-OPS-03 | uninstall（登録解除・データ既定保持） | spec §7, in §29 | — | AT-26 | #16 | spec 定義済み |
+| REQ-OPS-01 | setup（冪等・コンソール非表示確認） | spec §7, in §29, R8 | docs/specs/lifecycle.md, docs/specs/scheduler.md | AT-27, 補足 Phase 6 項目 | #16 | spec 定義済み |
+| REQ-OPS-02 | doctor の確認項目・副作用なし | spec §7, in §29 | docs/specs/lifecycle.md | — | #16 | spec 定義済み |
+| REQ-OPS-03 | uninstall（登録解除・データ既定保持） | spec §7, in §29 | docs/specs/lifecycle.md, docs/specs/scheduler.md | AT-26 | #16 | spec 定義済み |
 | REQ-SKL-01 | Skill 配置方針・既存調査 | spec §8, in §30 | — | AT-29 | #18 | spec 定義済み |
 | REQ-SKL-02 | Skill の目的と段階 | spec §8, in §31 | — | AT-29 | #18 | spec 定義済み |
 | REQ-SKL-03 | 必須知識領域 | spec §8, in §32 | — | AT-29 | #18 | spec 定義済み |
