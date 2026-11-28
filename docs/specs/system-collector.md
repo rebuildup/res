@@ -16,6 +16,7 @@ never trigger it.
 | --- | --- | --- | --- |
 | Windows | `GetSystemTimes` cumulative counters | `GlobalMemoryStatusEx` | `GetLogicalDrives` + `DRIVE_FIXED` filter + `GetVolumeInformationW`/`GetDiskFreeSpaceExW` |
 | Linux/WSL2 | `/proc/stat` aggregate | `/proc/meminfo` (+ `/proc/pressure/memory` PSI `some avg10` when present) | `/proc/mounts` + `statvfs`, local FS whitelist |
+| macOS | `host_statistics(HOST_CPU_LOAD_INFO)` ticks (user+system+idle+nice) | `hw.memsize`/`vm.swapusage`/`kern.memorystatus_level` sysctls + `HOST_VM_INFO` page counts | `mount` enumeration + `statvfs`, local FS whitelist |
 | other | reported unavailable | reported unavailable | reported unavailable |
 
 Unavailable metrics are stored as NULL samples — never zero
@@ -30,6 +31,11 @@ framework records a `failed` observation.
   `squashfs` and other pseudo or interop filesystems are excluded — WSL
   does not re-collect Windows host drives (REQ-WSL-04). One entry per
   backing device (bind mounts share capacity).
+- macOS: whitelist `apfs`, `hfs`, `ufs`, `msdos`, `exfat`, `ntfs`;
+  `devfs`/`autofs`/`smbfs`/`nfs` and other pseudo or network
+  filesystems excluded. APFS volumes in one container share capacity,
+  so entries are deduplicated by container device
+  (`disk3s1s1`/`disk3s5` → `disk3`); one entry per container.
 - Per-volume `statvfs` failure is recorded in `volume_errors` and makes
   the batch `partial`, not failed.
 
@@ -43,15 +49,21 @@ previous counters or a counter reset → `cpu.usage_pct` is NULL
 (unavailable), never 0. No sleeping or long waits.
 
 Other CPU samples: `cpu.logical_count`, `cpu.load_1m/5m/15m`
-(`/proc/loadavg`; NULL on Windows).
+(`/proc/loadavg` on Linux; `getloadavg` on macOS; NULL on Windows).
+macOS counters are Mach cpu ticks — units differ per platform but only
+deltas are meaningful, matching the Linux/Windows contract.
 
 ### Memory (REQ-SYS-03)
 
 `memory.total_bytes`, `memory.available_bytes`, `memory.swap_total_bytes`,
 `memory.swap_available_bytes`, `memory.used_pct` (derived), and
-`memory.pressure_avg10` (Linux PSI only). Semantics of `available`
-differ per OS and are documented per adapter; Windows swap figures are
-the page-file remainder, an approximation.
+`memory.pressure_avg10`. Semantics of `available` differ per OS and are
+documented per adapter; Windows swap figures are the page-file
+remainder, an approximation. macOS `available` = (free + inactive +
+speculative) pages × page size — an approximation since macOS exposes
+no single "available" figure; `pressure_avg10` carries
+`kern.memorystatus_level` (percent, higher = more headroom) instead of
+Linux PSI.
 
 ### Storage samples
 

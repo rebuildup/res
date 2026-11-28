@@ -12,11 +12,11 @@ One `runtime` observation per run (`scope_key = "local"`), three
 independent sections. A section failure degrades that section only;
 the batch outcome is `partial` with `error_code=partial_observation`.
 
-| Section | Linux/WSL2 | Windows | Other |
+| Section | Linux/WSL2 | Windows | macOS |
 | --- | --- | --- | --- |
-| processes | `/proc/<pid>/{stat,status,exe,cwd}` | Toolhelp32 + `OpenProcess` enrichment | unsupported |
-| ports | `/proc/net/{tcp,tcp6,udp,udp6}` + inode→pid via `/proc/*/fd` | `GetExtended{Tcp,Udp}Table` OWNER_PID_ALL (v4+v6) | unsupported |
-| interfaces | `/proc/net/dev` + `/sys/class/net/*/operstate` | `GetIfTable` | unsupported |
+| processes | `/proc/<pid>/{stat,status,exe,cwd}` | Toolhelp32 + `OpenProcess` enrichment | `proc_listallpids` + `proc_pidinfo`/`proc_pid_rusage`/`proc_pidpath` |
+| ports | `/proc/net/{tcp,tcp6,udp,udp6}` + inode→pid via `/proc/*/fd` | `GetExtended{Tcp,Udp}Table` OWNER_PID_ALL (v4+v6) | `lsof -nP -iTCP -sTCP:LISTEN` + `-iUDP` (field output) |
+| interfaces | `/proc/net/dev` + `/sys/class/net/*/operstate` | `GetIfTable` | `getifaddrs` + `netstat -ibn` counters |
 
 ## Processes (REQ-RUN-01)
 
@@ -32,8 +32,12 @@ Stored per `process_snapshot` row: `pid`, `process_started_at` (epoch ms),
   data observation matched on `(pid, process_started_at)`. PID reuse or
   a missing baseline yields `NULL`, never zero (REQ-DATA-13). Values may
   exceed 100 on multi-threaded processes.
-- Working directory: Linux via `/proc/<pid>/cwd`; Windows is not
-  retrievable without PEB access → always `NULL` there.
+- macOS sources: identity/start from `proc_bsdinfo`
+  (`pbi_start_tvsec`/`tvusec`), CPU time from `rusage_info_v4`
+  `ri_user_time`+`ri_system_time` (nanoseconds → ms), memory from
+  `ri_resident_size`, executable path from `proc_pidpath`.
+- Working directory: Linux via `/proc/<pid>/cwd`; Windows and macOS do
+  not expose it without private APIs → always `NULL` there.
 - Command line and environment are never read (REQ-SEC-02).
 
 ## Ports (REQ-RUN-03)
@@ -45,9 +49,11 @@ Stored per `process_snapshot` row: `pid`, `process_started_at` (epoch ms),
 - TCP: only state `LISTEN` (0x0A / `MIB_TCP_STATE_LISTEN`). UDP: every
   bound socket row. IPv6 sockets are stored with their v6 address; the
   `protocol` column stays `tcp`/`udp`.
-- Owner PID comes from the OS table (Windows) or socket-inode→fd walk
-  (Linux); `process_started_at` disambiguates PID reuse. When the owner
-  cannot be resolved the port row is still kept with `pid NULL`.
+- Owner PID comes from the OS table (Windows), socket-inode→fd walk
+  (Linux), or `lsof` on macOS; `process_started_at` disambiguates PID
+  reuse. When the owner cannot be resolved the port row is still kept
+  with `pid NULL`. macOS `lsof` reports wildcard endpoints as `*`;
+  IPv6 endpoints keep their literal address.
 - Occupancy is a fact, not a conflict: `PORT_IN_USE` is emitted only by
   `res ports --port <N>` for an explicitly queried port (Info severity).
 
@@ -70,6 +76,11 @@ for `--since` deltas.
   deltas as resets (same rule).
 - Linux `if_kind`: `lo`→loopback; interfaces with a `device` sysfs
   symlink→physical, otherwise virtual (best-effort).
+- macOS `if_kind`: `lo`→loopback; `utun*`/`ipsec*`/`gif*`/`stf*`→
+  tunnel; `en*`→physical; everything else→virtual. Link state is
+  `IFF_UP` from `getifaddrs` (`up`/`down`); byte counters are parsed
+  from `netstat -ibn` (interfaces missing from its output keep NULL
+  counters — never zero).
 - Not collected (MUST NOT): per-process traffic, packet capture,
   bandwidth measurement, payload inspection.
 
