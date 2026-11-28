@@ -348,6 +348,27 @@ pub fn run_category(
     }
 }
 
+/// Register or refresh the single observation-environment row
+/// (1 DB = 1 environment, REQ-DATA-02). Shared by `collect`/`refresh`
+/// and `setup`.
+pub fn register_environment(db: &Db, cfg: &Config) -> crate::storage::StorageResult<()> {
+    let identity = cfg.identity.clone().unwrap_or_default();
+    let env = crate::storage::EnvironmentRecord {
+        device_id: identity.device_id.unwrap_or_default(),
+        environment_id: identity.environment_id.unwrap_or_default(),
+        host_environment_id: identity.host_environment_id,
+        hostname: whoami::hostname().ok(),
+        platform: if crate::paths::is_wsl() {
+            "wsl".to_string()
+        } else {
+            std::env::consts::OS.to_string()
+        },
+        architecture: std::env::consts::ARCH.to_string(),
+        created_at: now_ms(),
+    };
+    db.register_environment(&env)
+}
+
 /// Load config + open DB and run the requested categories.
 /// Used by `res collect` and `res refresh`.
 pub fn run_command(
@@ -376,21 +397,7 @@ pub fn run_command(
         .map_err(|e| Failure::new(crate::storage::exit_code_for(&e), e.to_string()))?;
 
     // Environment registration (1 DB = 1 environment).
-    let identity = cfg.identity.clone().unwrap();
-    let env = crate::storage::EnvironmentRecord {
-        device_id: identity.device_id.clone().unwrap_or_default(),
-        environment_id: identity.environment_id.clone().unwrap_or_default(),
-        host_environment_id: identity.host_environment_id.clone(),
-        hostname: whoami::hostname().ok(),
-        platform: if crate::paths::is_wsl() {
-            "wsl".to_string()
-        } else {
-            std::env::consts::OS.to_string()
-        },
-        architecture: std::env::consts::ARCH.to_string(),
-        created_at: now_ms(),
-    };
-    db.register_environment(&env)
+    register_environment(&db, &cfg)
         .map_err(|e| Failure::new(crate::storage::exit_code_for(&e), e.to_string()))?;
 
     // REQ-DATA-16 failsafe: evaluated once per invocation. Under disk

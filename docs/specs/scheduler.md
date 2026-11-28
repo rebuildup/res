@@ -1,0 +1,73 @@
+# Scheduler contract
+
+Implements: `REQ-COL-01` (OS-scheduled entry point), `REQ-COL-07`
+(OS-native scheduling, no resident service), `REQ-OPS-01`/`REQ-OPS-03`
+(registration lifecycle), review R8 (no console window on Windows).
+Source: `docs/requirements/spec.md` §4.2/§7/§29; input doc §29;
+P0-04 scheduler evidence; P0-08 R8 console-window probe.
+
+## Model
+
+One OS-level registration per user runs `res collect` on a fixed cadence.
+`collect` with no category argument evaluates every enabled category's
+`next_due_at` and only measures what is due, so the scheduler tick can be
+frequent without violating per-category intervals (REQ-COL-07). No
+resident service, daemon, or agent is required (REQ-COL-01, AT-01).
+
+Registration name is `res-collect` everywhere. Registration is
+idempotent: `setup` may run any number of times and leaves exactly one
+registration (AT-27). `uninstall` removes only this registration — never
+other tasks, timers, or user settings (REQ-OPS-03).
+
+## Windows: Task Scheduler
+
+- Registered via `schtasks /create /tn res-collect /tr <action>
+  /sc minute /mo 1 /f` as the current user — no elevation, no stored
+  credentials. `/f` makes re-registration idempotent.
+- **Console window (R8/REQ-OPS-01):** P0-08 confirmed a console-subsystem
+  exe launched by an interactive task gets a console allocated, and S4U
+  registration was denied (0x80070005) on a non-elevated account. The
+  chosen mechanism is therefore a windowless host: `setup` generates
+  `<data-dir>/run-hidden.vbs` containing
+  `Wscript.Shell.Run """<exe>"" collect", 0, True` and registers the task
+  to run `wscript.exe //nologo //B <vbs>`. Window style `0` gives the
+  child no console; `res` itself stays a console-subsystem binary so
+  interactive CLI use is unchanged.
+- Headless safety: `main` calls `ensure_std_handles()` on Windows; when
+  std handles are missing/invalid (no console), they are pointed at `NUL`
+  so `println!`/`eprintln!` cannot panic inside scheduled runs
+  (REQ-SEC-04).
+- `is_registered`: `schtasks /query /tn res-collect` exit status.
+- `unregister`: `schtasks /delete /tn res-collect /f` plus removal of
+  the generated `run-hidden.vbs`.
+
+## Linux / WSL: systemd user timer
+
+- Units written to `$XDG_CONFIG_HOME/systemd/user/` (default
+  `~/.config/systemd/user/`): `res-collect.service` (Type=oneshot,
+  `ExecStart=<exe> collect`) and `res-collect.timer`
+  (`OnCalendar=*:0/1`, `Persistent=true`, `WantedBy=timers.target`).
+- Register: write units → `systemctl --user daemon-reload` →
+  `systemctl --user enable --now res-collect.timer`.
+- Availability is probed via `systemctl --user show-environment`. WSL (or
+  any Linux) without a working systemd user session reports the scheduler
+  as unavailable — support is never assumed (spec §29, P0-04 lingering
+  caveat). `Persistent=true` catches up one missed run after downtime.
+- `is_registered`: `systemctl --user is-enabled res-collect.timer`.
+- `unregister`: `disable --now` the timer, remove both unit files,
+  `daemon-reload`.
+
+## macOS
+
+Structure only: `Scheduler::Unsupported("launchd integration not
+implemented")`. `setup` still completes local initialization and reports
+the scheduler step as failed/unsupported; `doctor` reports the check as
+`unknown`. A launchd adapter is a later Work Unit.
+
+## Failure isolation (REQ-SEC-04)
+
+Scheduler registration/unregistration failures are reported to the user
+and never block `setup`'s local initialization or `doctor`'s checks.
+Collection runs are already isolated per category by the collector
+framework (`collector.md`); a crashed scheduled run leaves the previous
+snapshot readable.
