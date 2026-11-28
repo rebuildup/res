@@ -5,6 +5,7 @@ pub mod commands;
 pub mod config;
 pub mod diagnostics;
 pub mod freshness;
+pub mod inventory;
 pub mod output;
 pub mod paths;
 pub mod runtime;

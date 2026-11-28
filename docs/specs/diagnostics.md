@@ -44,6 +44,9 @@ older = `stale`; never observed = `unknown`. See `freshness.rs`.
 | `DATA_STALE` | warning | successful data older than stale boundary, or no success and stale attempts |
 | `COLLECTION_FAILED` | warning | newest attempt outcome = `failed` |
 | `DISK_DECLINING` | info | `storage.available_bytes` dropped ≥ 1 GiB over trailing 24 h (≥2 samples) |
+| `LARGE_BUILD_ARTIFACTS` | info | `rust-build-artifact` inventory entries ≥ 1 GiB apparent (latest data obs per root) |
+| `LARGE_CACHE` | info | `package-cache` inventory entries ≥ 1 GiB apparent |
+| `INVENTORY_INCOMPLETE` | warning | inventory observation `partial` or `inventory.scan.complete=0` |
 
 Thresholds (config `thresholds.*`, REQ-DIA-04):
 
@@ -62,14 +65,17 @@ Thresholds (config `thresholds.*`, REQ-DIA-04):
 
 ## Not yet implemented (later Work Units)
 
-`LARGE_BUILD_ARTIFACTS`, `LARGE_CACHE` (need inventory, #12),
-`SSH_UNREACHABLE`, `SSH_AUTH_FAILED` (#13), `PORT_IN_USE` (#11),
-`INVENTORY_INCOMPLETE` (#12), `HOST_CAPACITY_UNKNOWN` (#14). The full
-code list remains `REQ-DIA-03`; `diagnostics::CODES` lists what is live.
+`LARGE_BUILD_ARTIFACTS`, `LARGE_CACHE`, `INVENTORY_INCOMPLETE` are live
+(#12, `inventory-collector.md`); `PORT_IN_USE` is emitted directly by
+`res ports --port` (#11), not by `evaluate`. Still pending:
+`SSH_UNREACHABLE`, `SSH_AUTH_FAILED` (#13), `HOST_CAPACITY_UNKNOWN` (#14).
+The full code list remains `REQ-DIA-03`; `diagnostics::CODES` lists what
+`evaluate` implements.
 
 ## Surfacing
 
-`res status` emits all findings; `disk`/`cpu`/`memory` emit their
-domain's subset (`DISK_*`, `CPU_*`+staleness, `MEMORY_*`+staleness).
+`res status` emits all findings; `disk` emits `DISK_*` plus the
+inventory codes (`LARGE_*`, `INVENTORY_INCOMPLETE`); `cpu`/`memory`
+emit their domain's subset plus staleness/collection codes.
 Human output prints `[severity] CODE: message`; `--json` puts findings
 in the envelope's `findings` array.

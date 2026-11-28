@@ -192,20 +192,31 @@ pub fn run_status(json: bool) -> AppResult<ExitCode> {
         Category::Connectivity,
     ] {
         let interval_s = interval_seconds(&cfg, cat);
-        let st = states
+        // Categories may have multiple scopes (one per inventory root,
+        // connectivity target). Freshness uses the newest success across
+        // scopes; outcome/timestamps come from the most recent attempt.
+        let cat_states: Vec<&crate::storage::CollectionState> =
+            states.iter().filter(|s| s.category == cat).collect();
+        let last_success = cat_states.iter().filter_map(|s| s.last_success_at).max();
+        let rep = cat_states
             .iter()
-            .find(|s| s.category == cat && s.scope_key == "local");
+            .filter(|s| s.last_attempt_at.is_some())
+            .max_by_key(|s| s.last_attempt_at.unwrap());
         categories.push(CategoryStatus {
             category: cat.as_str().to_string(),
-            scope_key: "local".to_string(),
-            freshness: classify(st.and_then(|s| s.last_success_at), interval_s, now),
-            last_outcome: st
+            scope_key: match cat_states.len() {
+                0 => "local".to_string(),
+                1 => cat_states[0].scope_key.clone(),
+                n => format!("{n} scopes"),
+            },
+            freshness: classify(last_success, interval_s, now),
+            last_outcome: rep
                 .and_then(|s| s.last_outcome)
                 .map(|o| o.as_str().to_string())
                 .unwrap_or_else(|| "never".to_string()),
-            last_attempt_at: st.and_then(|s| s.last_attempt_at),
-            last_success_at: st.and_then(|s| s.last_success_at),
-            next_due_at: st.and_then(|s| s.next_due_at),
+            last_attempt_at: rep.and_then(|s| s.last_attempt_at),
+            last_success_at: last_success,
+            next_due_at: cat_states.iter().filter_map(|s| s.next_due_at).min(),
         });
     }
     let findings = diagnostics::evaluate(&db, &cfg, now);
@@ -281,6 +292,99 @@ fn volume_view(v: &VolumeRow, obs: &ObservationRow, interval_s: u64, now: i64) -
     }
 }
 
+#[derive(Serialize)]
+struct InventoryEntryView {
+    path: String,
+    category: String,
+    apparent_bytes: Option<i64>,
+    allocated_bytes: Option<i64>,
+    size_quality: Option<String>,
+    last_modified_at: Option<i64>,
+}
+
+#[derive(Serialize)]
+struct InventoryRootView {
+    root_key: String,
+    observation_id: Option<String>,
+    /// success | partial | failed | never
+    outcome: String,
+    observed_at: Option<i64>,
+    freshness: Freshness,
+    /// Scan completeness counters from the observation's samples
+    /// (REQ-INV-02); `None` fields mean the observation predates them.
+    scan_complete: Option<f64>,
+    entries_seen: Option<f64>,
+    scan_errors: Option<f64>,
+    fs_boundaries: Option<f64>,
+    scan_timed_out: Option<f64>,
+    root_apparent_bytes: Option<f64>,
+    root_allocated_bytes: Option<f64>,
+    /// Total stored rows for this root's latest data observation.
+    entries_total: usize,
+    /// Rows actually shown (≤ `--top`, default 10).
+    entries: Vec<InventoryEntryView>,
+}
+
+fn sample_val(samples: &[crate::storage::SamplePoint], metric: &str) -> Option<f64> {
+    samples
+        .iter()
+        .find(|s| s.metric == metric)
+        .and_then(|s| s.value)
+}
+
+fn inventory_root_view(
+    db: &Db,
+    st: &crate::storage::CollectionState,
+    interval_s: u64,
+    top: usize,
+    now: i64,
+) -> StorageResult<InventoryRootView> {
+    let obs = db.latest_data_observation(Category::Inventory, &st.scope_key)?;
+    let (entries_total, entries, samples, observed_at, outcome, obs_id) = match &obs {
+        Some(o) => {
+            let rows = db.inventory_snapshots(&o.observation_id)?;
+            let samples = db.samples_of_observation(&o.observation_id)?;
+            let views = rows
+                .iter()
+                .take(top)
+                .map(|e| InventoryEntryView {
+                    path: e.path.clone(),
+                    category: e.category.clone(),
+                    apparent_bytes: e.apparent_bytes,
+                    allocated_bytes: e.allocated_bytes,
+                    size_quality: e.size_quality.clone(),
+                    last_modified_at: e.last_modified_at,
+                })
+                .collect();
+            (
+                rows.len(),
+                views,
+                samples,
+                Some(o.finished_at),
+                o.outcome.as_str().to_string(),
+                Some(o.observation_id.clone()),
+            )
+        }
+        None => (0, Vec::new(), Vec::new(), None, "never".to_string(), None),
+    };
+    Ok(InventoryRootView {
+        root_key: st.scope_key.clone(),
+        observation_id: obs_id,
+        outcome,
+        observed_at,
+        freshness: classify(observed_at, interval_s, now),
+        scan_complete: sample_val(&samples, "inventory.scan.complete"),
+        entries_seen: sample_val(&samples, "inventory.scan.entries_seen"),
+        scan_errors: sample_val(&samples, "inventory.scan.errors"),
+        fs_boundaries: sample_val(&samples, "inventory.scan.fs_boundaries"),
+        scan_timed_out: sample_val(&samples, "inventory.scan.timed_out"),
+        root_apparent_bytes: sample_val(&samples, "inventory.root.apparent_bytes"),
+        root_allocated_bytes: sample_val(&samples, "inventory.root.allocated_bytes"),
+        entries_total,
+        entries,
+    })
+}
+
 pub fn run_disk(json: bool, args: &DiskArgs) -> AppResult<ExitCode> {
     let (db, cfg, _dirs) = open_readonly()?;
     let now = now_ms();
@@ -307,8 +411,7 @@ pub fn run_disk(json: bool, args: &DiskArgs) -> AppResult<ExitCode> {
             None => true,
         })
         .collect();
-    let limit = args.top.unwrap_or(usize::MAX);
-    let shown: Vec<&VolumeView> = filtered.into_iter().take(limit).collect();
+    let shown: Vec<&VolumeView> = filtered;
 
     // --since: per-volume available-space stats.
     let mut history = Vec::new();
@@ -329,16 +432,48 @@ pub fn run_disk(json: bool, args: &DiskArgs) -> AppResult<ExitCode> {
         });
     }
 
+    // --- storage inventory detail (REQ-INV-02) ---
+    // One section per configured scan root (collection_state scope). Each
+    // root reports its latest *data* observation; partial scans stay
+    // visibly partial — never presented as a complete inventory (AT-12).
+    let inv_interval_s = interval_seconds(&cfg, Category::Inventory);
+    let inv_top = args.top.unwrap_or(crate::inventory::CLI_TOP_PER_ROOT);
+    let inv_states = db
+        .all_collection_states()
+        .map_err(storage_failure)?
+        .into_iter()
+        .filter(|s| s.category == Category::Inventory)
+        .collect::<Vec<_>>();
+    let mut inventory_roots: Vec<InventoryRootView> = Vec::new();
+    for st in &inv_states {
+        if let Some(q) = &args.volume
+            && !st.scope_key.contains(q.as_str())
+        {
+            continue;
+        }
+        inventory_roots.push(
+            inventory_root_view(&db, st, inv_interval_s, inv_top, now).map_err(storage_failure)?,
+        );
+    }
+
     let data = serde_json::json!({
         "since_seconds": since_seconds,
         "aggregation": "arithmetic_mean_of_samples",
         "volumes": shown,
         "history": history,
+        "inventory": inventory_roots,
+        "inventory_top_per_root": inv_top,
     });
 
     let findings = diagnostics::evaluate(&db, &cfg, now)
         .into_iter()
-        .filter(|f| f.code.starts_with("DISK_"))
+        .filter(|f| {
+            f.code.starts_with("DISK_")
+                || matches!(
+                    f.code.as_str(),
+                    "LARGE_BUILD_ARTIFACTS" | "LARGE_CACHE" | "INVENTORY_INCOMPLETE"
+                )
+        })
         .collect::<Vec<_>>();
 
     if json {
@@ -391,6 +526,42 @@ pub fn run_disk(json: bool, args: &DiskArgs) -> AppResult<ExitCode> {
                 h["delta"]
             );
         }
+    }
+    // Storage inventory detail (REQ-INV-02): per-root top entries with
+    // path, category, measured size, observation time and completeness.
+    if !inventory_roots.is_empty() {
+        println!("\nstorage inventory (top {inv_top} per root):");
+        for r in &inventory_roots {
+            let complete = r.scan_complete == Some(1.0);
+            let state = if complete {
+                "complete".to_string()
+            } else {
+                format!("INCOMPLETE ({})", r.outcome)
+            };
+            let root_size = r
+                .root_apparent_bytes
+                .map(|b| format!("{:.1} GiB", b / (1024.0 * 1024.0 * 1024.0)))
+                .unwrap_or_else(|| "n/a".to_string());
+            println!(
+                "  {}  [{}]  root ~{}  ({} entries stored)",
+                r.root_key, state, root_size, r.entries_total
+            );
+            for e in &r.entries {
+                let size = e
+                    .apparent_bytes
+                    .map(|b| format!("{:.1} MiB", b as f64 / (1024.0 * 1024.0)))
+                    .unwrap_or_else(|| "n/a".to_string());
+                println!("    {:>10}  {:<22} {}", size, e.category, e.path);
+            }
+            if r.entries_total > r.entries.len() {
+                println!(
+                    "    … {} more (res disk --top N)",
+                    r.entries_total - r.entries.len()
+                );
+            }
+        }
+    } else {
+        println!("\nstorage inventory: (no scan roots — configure [[inventory.roots]])");
     }
     print_findings(&findings);
     Ok(ExitCode::Ok)

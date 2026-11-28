@@ -19,3 +19,4 @@ Contract files are created by the implementation Issues derived in Issue #3.
 | `diagnostics.md` | Finding shape, freshness boundary, thresholds, implemented diagnostic codes | #9 |
 | `retention.md` | Retention windows, capacity budgets, low-frequency maintenance, disk-pressure failsafe | #10 |
 | `runtime-collector.md` | Process/port/NIC observation, interval CPU%, port ownership, per-interface counters | #11 |
+| `inventory-collector.md` | Configured-root capacity scan, size measurement, deterministic classification, completeness contract | #12 |

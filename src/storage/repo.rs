@@ -676,6 +676,61 @@ impl Db {
             .map_err(StorageError::from)
     }
 
+    /// Storage-inventory rows of one observation, largest first.
+    pub fn inventory_snapshots(&self, observation_id: &str) -> StorageResult<Vec<InventoryRow>> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT root_key, path, category, apparent_bytes,
+                        allocated_bytes, size_quality, last_modified_at
+                 FROM storage_inventory WHERE observation_id=?1
+                 ORDER BY apparent_bytes DESC, path",
+            )
+            .map_err(StorageError::from)?;
+        let rows = stmt
+            .query_map(params![observation_id], |r| {
+                Ok(InventoryRow {
+                    root_key: r.get(0)?,
+                    path: r.get(1)?,
+                    category: r.get(2)?,
+                    apparent_bytes: r.get(3)?,
+                    allocated_bytes: r.get(4)?,
+                    size_quality: r.get(5)?,
+                    last_modified_at: r.get(6)?,
+                })
+            })
+            .map_err(StorageError::from)?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(StorageError::from)
+    }
+
+    /// All sample points recorded by one observation (scan counters,
+    /// per-root totals, etc.).
+    pub fn samples_of_observation(&self, observation_id: &str) -> StorageResult<Vec<SamplePoint>> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT metric, resource_key, observed_at, value, unit, quality
+                 FROM samples WHERE observation_id=?1
+                 ORDER BY metric, resource_key",
+            )
+            .map_err(StorageError::from)?;
+        let rows = stmt
+            .query_map(params![observation_id], |r| {
+                Ok(SamplePoint {
+                    metric: r.get(0)?,
+                    resource_key: r.get(1)?,
+                    observed_at: r.get(2)?,
+                    value: r.get(3)?,
+                    unit: r.get(4)?,
+                    quality: r.get(5)?,
+                })
+            })
+            .map_err(StorageError::from)?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(StorageError::from)
+    }
+
     /// Volume rows of one observation.
     pub fn volume_snapshots(&self, observation_id: &str) -> StorageResult<Vec<VolumeRow>> {
         let mut stmt = self

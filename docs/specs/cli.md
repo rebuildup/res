@@ -20,7 +20,9 @@ question. Internal query/render/arg handling is shared across commands.
   progress, or ANSI color is mixed into JSON output.
 - `--since <duration>`: on time-series commands (`disk`, `cpu`, `memory`,
   `network`). Duration syntax: `<n>s|m|h|d`, compounds allowed (`1h30m`).
-- `disk --top <N>`, `disk --volume <name>`; `processes --sort cpu|memory`,
+- `disk --top <N>` (inventory entries per root, default 10),
+  `disk --volume <name>` (also filters inventory root keys);
+  `processes --sort cpu|memory`,
   `processes --top <N>`, `processes --pid <N>`; `ports --port <N>`;
   `ssh --host <alias>`.
 - `refresh [system|runtime|inventory|connectivity|all]`: defaults to
