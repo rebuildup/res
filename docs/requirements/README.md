@@ -15,8 +15,10 @@ into one document.
 
 ## Status
 
-- `input/` — the two source documents are available on ticket branch `2` in Draft PR #5; see [input/README.md](input/README.md).
-- `spec.md`, `review/`, `traceability.md` — pending canonicalization in [Issue #2](https://github.com/rebuildup/res/issues/2).
+- `input/` — the two source documents are committed on this branch; provenance is recorded in [input/README.md](input/README.md).
+- `spec.md` — canonical requirement set (`REQ-*`) after third-party review disposition.
+- `review/` — per-finding disposition records for all 9 review findings.
+- `traceability.md` — `REQ-*` → design → contract → acceptance → Issue mapping (Issue assignment pending Issue #3 decomposition).
 
 Product definition and non-goals are fixed by the input materials and must be
 preserved verbatim in intent; scope expansion into execution wrappers,
