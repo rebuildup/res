@@ -10,15 +10,15 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 
-use crate::cli::{CpuArgs, DiskArgs, MemoryArgs};
+use crate::cli::{CpuArgs, DiskArgs, MemoryArgs, NetworkArgs, PortsArgs, ProcessesArgs};
 use crate::config::Config;
 use crate::diagnostics::{self, Finding};
 use crate::freshness::classify;
 use crate::output::{AppResult, Envelope, EnvironmentInfo, ExitCode, Failure};
 use crate::paths::{self, ResDirs};
 use crate::storage::{
-    Category, Db, Freshness, ObservationRow, SamplePoint, SampleStats, StorageError, StorageResult,
-    VolumeRow,
+    Category, Db, Freshness, ObservationRow, PortRow, ProcessRow, SamplePoint, SampleStats,
+    StorageError, StorageResult, VolumeRow,
 };
 
 fn now_ms() -> i64 {
@@ -572,6 +572,420 @@ pub fn run_memory(json: bool, args: &MemoryArgs) -> AppResult<ExitCode> {
         );
         for (k, v) in &stats {
             println!("  {k}: {}", serde_json::to_string(v).unwrap_or_default());
+        }
+    }
+    print_findings(&findings);
+    Ok(ExitCode::Ok)
+}
+
+// ------------------------------------------------------------- processes
+
+#[derive(Serialize)]
+struct ProcessView {
+    pid: i64,
+    process_name: Option<String>,
+    executable_path: Option<String>,
+    working_directory: Option<String>,
+    parent_pid: Option<i64>,
+    process_started_at: Option<i64>,
+    /// Age at observation time; `None` when start time is unknown.
+    process_age_ms: Option<i64>,
+    cpu_usage: Option<f64>,
+    memory_bytes: Option<i64>,
+    observed_at: i64,
+    availability: &'static str,
+    freshness: Freshness,
+}
+
+fn process_view(p: &ProcessRow, obs: &ObservationRow, interval_s: u64, now: i64) -> ProcessView {
+    ProcessView {
+        pid: p.pid,
+        process_name: p.process_name.clone(),
+        executable_path: p.executable_path.clone(),
+        working_directory: p.working_directory.clone(),
+        parent_pid: p.parent_pid,
+        process_started_at: p.process_started_at,
+        process_age_ms: p.process_started_at.map(|t| obs.finished_at - t),
+        cpu_usage: p.cpu_usage,
+        memory_bytes: p.memory_bytes,
+        observed_at: obs.finished_at,
+        availability: "available",
+        freshness: classify(Some(obs.finished_at), interval_s, now),
+    }
+}
+
+pub fn run_processes(json: bool, args: &ProcessesArgs) -> AppResult<ExitCode> {
+    let (db, cfg, _dirs) = open_readonly()?;
+    let now = now_ms();
+    let interval_s = interval_seconds(&cfg, Category::Runtime);
+
+    let obs = db
+        .latest_data_observation(Category::Runtime, "local")
+        .map_err(storage_failure)?;
+    let mut rows: Vec<ProcessView> = match &obs {
+        Some(o) => db
+            .process_snapshots(&o.observation_id)
+            .map_err(storage_failure)?
+            .iter()
+            .map(|p| process_view(p, o, interval_s, now))
+            .collect(),
+        None => Vec::new(),
+    };
+
+    if let Some(pid) = args.pid {
+        rows.retain(|p| p.pid == pid as i64);
+    }
+    // Sort: requested key desc, missing values last; ties by pid.
+    let by_cpu = args.sort.as_deref() != Some("memory");
+    rows.sort_by(|a, b| {
+        let (av, bv) = if by_cpu {
+            (a.cpu_usage, b.cpu_usage)
+        } else {
+            (
+                a.memory_bytes.map(|v| v as f64),
+                b.memory_bytes.map(|v| v as f64),
+            )
+        };
+        bv.partial_cmp(&av)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then(a.pid.cmp(&b.pid))
+    });
+    let limit = args.top.unwrap_or(usize::MAX);
+    rows.truncate(limit);
+
+    let data = serde_json::json!({
+        "observation_id": obs.as_ref().map(|o| o.observation_id.as_str()),
+        "processes": rows,
+    });
+
+    let findings = diagnostics::evaluate(&db, &cfg, now)
+        .into_iter()
+        .filter(|f| matches!(f.code.as_str(), "DATA_STALE" | "COLLECTION_FAILED"))
+        .collect::<Vec<_>>();
+
+    if json {
+        return emit(json, &cfg, data, &findings, |_| {});
+    }
+    println!(
+        "processes (observation {})",
+        obs.as_ref()
+            .map(|o| o.observation_id.as_str())
+            .unwrap_or("none")
+    );
+    if rows.is_empty() {
+        println!("  (no process data — run: res refresh runtime)");
+    }
+    for p in &rows {
+        let name = p.process_name.as_deref().unwrap_or("?");
+        let cpu = p
+            .cpu_usage
+            .map(|v| format!("{v:.1}%"))
+            .unwrap_or_else(|| "n/a".to_string());
+        let mem = p
+            .memory_bytes
+            .map(|b| format!("{:.1} MiB", b as f64 / (1024.0 * 1024.0)))
+            .unwrap_or_else(|| "n/a".to_string());
+        println!(
+            "  {:>7} {:<20} cpu {:>7}  mem {:>9}  {}",
+            p.pid,
+            name,
+            cpu,
+            mem,
+            serde_json::to_value(p.freshness)
+                .ok()
+                .and_then(|x| x.as_str().map(str::to_string))
+                .unwrap_or_default(),
+        );
+    }
+    print_findings(&findings);
+    Ok(ExitCode::Ok)
+}
+
+// ------------------------------------------------------------------ ports
+
+#[derive(Serialize)]
+struct PortView {
+    protocol: String,
+    local_address: String,
+    local_port: i64,
+    socket_state: String,
+    pid: Option<i64>,
+    process_name: Option<String>,
+    executable_path: Option<String>,
+    process_started_at: Option<i64>,
+    observed_at: i64,
+    freshness: Freshness,
+}
+
+pub fn run_ports(json: bool, args: &PortsArgs) -> AppResult<ExitCode> {
+    let (db, cfg, _dirs) = open_readonly()?;
+    let now = now_ms();
+    let interval_s = interval_seconds(&cfg, Category::Runtime);
+
+    let obs = db
+        .latest_data_observation(Category::Runtime, "local")
+        .map_err(storage_failure)?;
+    let (ports, procs): (Vec<PortRow>, Vec<ProcessRow>) = match &obs {
+        Some(o) => (
+            db.port_snapshots(&o.observation_id)
+                .map_err(storage_failure)?,
+            db.process_snapshots(&o.observation_id)
+                .map_err(storage_failure)?,
+        ),
+        None => (Vec::new(), Vec::new()),
+    };
+    let by_pid: std::collections::HashMap<i64, &ProcessRow> =
+        procs.iter().map(|p| (p.pid, p)).collect();
+
+    let mut rows: Vec<PortView> = ports
+        .iter()
+        .filter(|p| args.port.is_none_or(|want| p.local_port == want as i64))
+        .map(|p| {
+            let owner = p.pid.and_then(|pid| by_pid.get(&pid).copied());
+            PortView {
+                protocol: p.protocol.clone(),
+                local_address: p.local_address.clone(),
+                local_port: p.local_port,
+                socket_state: p.socket_state.clone(),
+                pid: p.pid,
+                process_name: owner.and_then(|o| o.process_name.clone()),
+                executable_path: owner.and_then(|o| o.executable_path.clone()),
+                process_started_at: p
+                    .process_started_at
+                    .or_else(|| owner.and_then(|o| o.process_started_at)),
+                observed_at: obs.as_ref().map(|o| o.finished_at).unwrap_or(0),
+                freshness: classify(obs.as_ref().map(|o| o.finished_at), interval_s, now),
+            }
+        })
+        .collect();
+    rows.sort_by(|a, b| {
+        a.local_port
+            .cmp(&b.local_port)
+            .then(a.protocol.cmp(&b.protocol))
+            .then(a.local_address.cmp(&b.local_address))
+    });
+
+    // PORT_IN_USE: only meaningful for an explicitly queried port —
+    // occupancy alone is a fact, not a conflict (REQ-RUN-03, REQ-DIA-03).
+    let mut findings = diagnostics::evaluate(&db, &cfg, now)
+        .into_iter()
+        .filter(|f| matches!(f.code.as_str(), "DATA_STALE" | "COLLECTION_FAILED"))
+        .collect::<Vec<_>>();
+    if let Some(port) = args.port
+        && !rows.is_empty()
+        && let Some(o) = &obs
+    {
+        findings.push(Finding {
+            code: "PORT_IN_USE".to_string(),
+            severity: diagnostics::Severity::Info,
+            target: format!("{port}").to_string(),
+            observed_at: o.finished_at,
+            freshness: classify(Some(o.finished_at), interval_s, now),
+            evidence: serde_json::json!({
+                "port": port,
+                "sockets": rows.iter().map(|r| serde_json::json!({
+                    "protocol": r.protocol, "local_address": r.local_address,
+                    "socket_state": r.socket_state, "pid": r.pid,
+                })).collect::<Vec<_>>(),
+            }),
+            message: format!("port {port} is in use"),
+            cli: Some(format!("res ports --port {port}")),
+        });
+    }
+
+    let data = serde_json::json!({
+        "observation_id": obs.as_ref().map(|o| o.observation_id.as_str()),
+        "ports": rows,
+    });
+
+    if json {
+        return emit(json, &cfg, data, &findings, |_| {});
+    }
+    println!(
+        "ports (observation {})",
+        obs.as_ref()
+            .map(|o| o.observation_id.as_str())
+            .unwrap_or("none")
+    );
+    if rows.is_empty() {
+        println!("  (no matching port data — run: res refresh runtime)");
+    }
+    for p in &rows {
+        let owner = match (p.pid, p.process_name.as_deref()) {
+            (Some(pid), Some(name)) => format!("pid {pid} ({name})"),
+            (Some(pid), None) => format!("pid {pid}"),
+            _ => "owner unknown".to_string(),
+        };
+        println!(
+            "  {}/{} {}  {}  {}",
+            p.local_port,
+            p.protocol.to_uppercase(),
+            p.socket_state,
+            p.local_address,
+            owner,
+        );
+    }
+    print_findings(&findings);
+    Ok(ExitCode::Ok)
+}
+
+// --------------------------------------------------------------- network
+
+#[derive(Serialize)]
+struct IfaceView {
+    ifname: String,
+    link_state: Option<String>,
+    if_kind: Option<String>,
+    rx_bytes: Option<i64>,
+    tx_bytes: Option<i64>,
+    observed_at: i64,
+    freshness: Freshness,
+}
+
+#[derive(Serialize)]
+struct IfaceStats {
+    ifname: String,
+    rx_delta_bytes: Option<f64>,
+    tx_delta_bytes: Option<f64>,
+    first_at: Option<i64>,
+    last_at: Option<i64>,
+    sample_count: u64,
+}
+
+/// Counter deltas treat a decrease as a reset/gap -> unavailable,
+/// never a negative transfer (REQ-RUN-04).
+fn counter_delta(s: &SampleStats) -> Option<f64> {
+    let d = s.delta()?;
+    (d >= 0.0).then_some(d)
+}
+
+pub fn run_network(json: bool, args: &NetworkArgs) -> AppResult<ExitCode> {
+    let (db, cfg, _dirs) = open_readonly()?;
+    let now = now_ms();
+    let interval_s = interval_seconds(&cfg, Category::Runtime);
+
+    let obs = db
+        .latest_data_observation(Category::Runtime, "local")
+        .map_err(storage_failure)?;
+    let ifaces: Vec<IfaceView> = match &obs {
+        Some(o) => db
+            .interface_snapshots(&o.observation_id)
+            .map_err(storage_failure)?
+            .iter()
+            .map(|i| IfaceView {
+                ifname: i.ifname.clone(),
+                link_state: i.link_state.clone(),
+                if_kind: i.if_kind.clone(),
+                rx_bytes: i.rx_bytes,
+                tx_bytes: i.tx_bytes,
+                observed_at: o.finished_at,
+                freshness: classify(Some(o.finished_at), interval_s, now),
+            })
+            .collect(),
+        None => Vec::new(),
+    };
+
+    let mut stats: Vec<IfaceStats> = Vec::new();
+    let mut since_seconds = None;
+    if let Some(d) = args.since {
+        since_seconds = Some(d.as_secs());
+        let since_ms = now - d.as_millis() as i64;
+        for metric in ["network.rx_bytes", "network.tx_bytes"] {
+            let is_rx = metric.ends_with("rx_bytes");
+            for (ifname, s) in db
+                .sample_stats_by_resource(metric, since_ms)
+                .map_err(storage_failure)?
+            {
+                let delta = counter_delta(&s);
+                match stats.iter_mut().find(|e| e.ifname == ifname) {
+                    Some(e) => {
+                        if is_rx {
+                            e.rx_delta_bytes = delta;
+                        } else {
+                            e.tx_delta_bytes = delta;
+                        }
+                        e.sample_count = e.sample_count.max(s.count);
+                        e.first_at = Some(e.first_at.map_or(s.first_at.unwrap_or(i64::MAX), |f| {
+                            f.min(s.first_at.unwrap_or(i64::MAX))
+                        }));
+                        e.last_at = Some(e.last_at.map_or(s.last_at.unwrap_or(i64::MIN), |l| {
+                            l.max(s.last_at.unwrap_or(i64::MIN))
+                        }));
+                    }
+                    None => stats.push(IfaceStats {
+                        ifname,
+                        rx_delta_bytes: if is_rx { delta } else { None },
+                        tx_delta_bytes: if is_rx { None } else { delta },
+                        first_at: s.first_at,
+                        last_at: s.last_at,
+                        sample_count: s.count,
+                    }),
+                }
+            }
+        }
+        stats.sort_by(|a, b| a.ifname.cmp(&b.ifname));
+    }
+
+    let data = serde_json::json!({
+        "since_seconds": since_seconds,
+        "interfaces": ifaces,
+        "transfer_stats": stats,
+        "note": "per-interface counters are never summed across interfaces",
+    });
+
+    let findings = diagnostics::evaluate(&db, &cfg, now)
+        .into_iter()
+        .filter(|f| matches!(f.code.as_str(), "DATA_STALE" | "COLLECTION_FAILED"))
+        .collect::<Vec<_>>();
+
+    if json {
+        return emit(json, &cfg, data, &findings, |_| {});
+    }
+    println!(
+        "interfaces (observation {})",
+        obs.as_ref()
+            .map(|o| o.observation_id.as_str())
+            .unwrap_or("none")
+    );
+    if ifaces.is_empty() {
+        println!("  (no interface data — run: res refresh runtime)");
+    }
+    for i in &ifaces {
+        let rx = i
+            .rx_bytes
+            .map(|b| format!("{:.2} GiB", b as f64 / (1024.0 * 1024.0 * 1024.0)))
+            .unwrap_or_else(|| "n/a".to_string());
+        let tx = i
+            .tx_bytes
+            .map(|b| format!("{:.2} GiB", b as f64 / (1024.0 * 1024.0 * 1024.0)))
+            .unwrap_or_else(|| "n/a".to_string());
+        println!(
+            "  {:<16} {:<8} rx {:>9}  tx {:>9}  {}",
+            i.ifname,
+            i.link_state.as_deref().unwrap_or("?"),
+            rx,
+            tx,
+            serde_json::to_value(i.freshness)
+                .ok()
+                .and_then(|x| x.as_str().map(str::to_string))
+                .unwrap_or_default(),
+        );
+    }
+    if let Some(d) = args.since {
+        println!(
+            "\ntransfer deltas since {}s (counter resets -> n/a):",
+            d.as_secs()
+        );
+        for s in &stats {
+            println!(
+                "  {:<16} rx_delta={:?} tx_delta={:?} n={}",
+                s.ifname,
+                s.rx_delta_bytes
+                    .map(|v| format!("{:.1} MiB", v / (1024.0 * 1024.0))),
+                s.tx_delta_bytes
+                    .map(|v| format!("{:.1} MiB", v / (1024.0 * 1024.0))),
+                s.sample_count,
+            );
         }
     }
     print_findings(&findings);

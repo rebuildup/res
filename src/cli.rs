@@ -86,6 +86,9 @@ pub struct ProcessesArgs {
     /// Show only the top N processes.
     #[arg(long)]
     pub top: Option<usize>,
+    /// Show only this PID.
+    #[arg(long)]
+    pub pid: Option<u32>,
 }
 
 #[derive(Args)]

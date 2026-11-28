@@ -179,11 +179,13 @@ impl Db {
                 || !owned.inventory.is_empty()
                 || !owned.processes.is_empty()
                 || !owned.ports.is_empty()
+                || !owned.interfaces.is_empty()
                 || !owned.connectivity.is_empty();
             owned.samples.clear();
             owned.inventory.clear();
             owned.processes.clear();
             owned.ports.clear();
+            owned.interfaces.clear();
             owned.connectivity.clear();
             if dropped {
                 if owned.observation.outcome == Outcome::Success {
@@ -296,8 +298,8 @@ impl Db {
                     "INSERT INTO process_snapshot
                      (observation_id, pid, process_started_at, parent_pid,
                       process_name, executable_path, working_directory,
-                      cpu_usage, memory_bytes)
-                     VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+                      cpu_usage, memory_bytes, cpu_time_ms)
+                     VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
                 )
                 .map_err(StorageError::from)?;
             for p in &batch.processes {
@@ -310,7 +312,29 @@ impl Db {
                     p.executable_path,
                     p.working_directory,
                     p.cpu_usage,
-                    p.memory_bytes
+                    p.memory_bytes,
+                    p.cpu_time_ms
+                ])
+                .map_err(StorageError::from)?;
+            }
+        }
+        {
+            let mut stmt = tx
+                .prepare(
+                    "INSERT INTO interface_snapshot
+                     (observation_id, ifname, link_state, if_kind,
+                      rx_bytes, tx_bytes)
+                     VALUES (?1,?2,?3,?4,?5,?6)",
+                )
+                .map_err(StorageError::from)?;
+            for i in &batch.interfaces {
+                stmt.execute(params![
+                    obs.observation_id,
+                    i.ifname,
+                    i.link_state,
+                    i.if_kind,
+                    i.rx_bytes,
+                    i.tx_bytes
                 ])
                 .map_err(StorageError::from)?;
             }
@@ -566,6 +590,89 @@ impl Db {
                 },
             )
             .optional()
+            .map_err(StorageError::from)
+    }
+
+    /// Process rows of one observation.
+    pub fn process_snapshots(&self, observation_id: &str) -> StorageResult<Vec<ProcessRow>> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT pid, process_started_at, parent_pid, process_name,
+                        executable_path, working_directory, cpu_usage,
+                        memory_bytes, cpu_time_ms
+                 FROM process_snapshot WHERE observation_id=?1
+                 ORDER BY pid",
+            )
+            .map_err(StorageError::from)?;
+        let rows = stmt
+            .query_map(params![observation_id], |r| {
+                Ok(ProcessRow {
+                    pid: r.get(0)?,
+                    process_started_at: r.get(1)?,
+                    parent_pid: r.get(2)?,
+                    process_name: r.get(3)?,
+                    executable_path: r.get(4)?,
+                    working_directory: r.get(5)?,
+                    cpu_usage: r.get(6)?,
+                    memory_bytes: r.get(7)?,
+                    cpu_time_ms: r.get(8)?,
+                })
+            })
+            .map_err(StorageError::from)?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(StorageError::from)
+    }
+
+    /// Port rows of one observation.
+    pub fn port_snapshots(&self, observation_id: &str) -> StorageResult<Vec<PortRow>> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT protocol, local_address, local_port, socket_state,
+                        pid, process_started_at
+                 FROM port_snapshot WHERE observation_id=?1
+                 ORDER BY protocol, local_port, local_address",
+            )
+            .map_err(StorageError::from)?;
+        let rows = stmt
+            .query_map(params![observation_id], |r| {
+                Ok(PortRow {
+                    protocol: r.get(0)?,
+                    local_address: r.get(1)?,
+                    local_port: r.get(2)?,
+                    socket_state: r.get(3)?,
+                    pid: r.get(4)?,
+                    process_started_at: r.get(5)?,
+                })
+            })
+            .map_err(StorageError::from)?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(StorageError::from)
+    }
+
+    /// Interface rows of one observation.
+    pub fn interface_snapshots(&self, observation_id: &str) -> StorageResult<Vec<InterfaceRow>> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT ifname, link_state, if_kind, rx_bytes, tx_bytes
+                 FROM interface_snapshot WHERE observation_id=?1
+                 ORDER BY ifname",
+            )
+            .map_err(StorageError::from)?;
+        let rows = stmt
+            .query_map(params![observation_id], |r| {
+                Ok(InterfaceRow {
+                    ifname: r.get(0)?,
+                    link_state: r.get(1)?,
+                    if_kind: r.get(2)?,
+                    rx_bytes: r.get(3)?,
+                    tx_bytes: r.get(4)?,
+                })
+            })
+            .map_err(StorageError::from)?;
+        rows.collect::<Result<Vec<_>, _>>()
             .map_err(StorageError::from)
     }
 

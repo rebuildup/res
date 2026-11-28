@@ -29,6 +29,9 @@ fn run(cli: Cli) -> AppResult<ExitCode> {
         Command::Disk(args) => res::commands::run_disk(cli.json, &args),
         Command::Cpu(args) => res::commands::run_cpu(cli.json, &args),
         Command::Memory(args) => res::commands::run_memory(cli.json, &args),
+        Command::Processes(args) => res::commands::run_processes(cli.json, &args),
+        Command::Ports(args) => res::commands::run_ports(cli.json, &args),
+        Command::Network(args) => res::commands::run_network(cli.json, &args),
         _ => Err(Failure::runtime("command is not implemented yet")),
     }
 }
