@@ -35,11 +35,14 @@ the window (`refresh.json` maintenance note).
 | `res collect` (all 4 categories, isolated env) | ~0.18 s |
 | `res refresh system --json` (`reused_fresh`) | < 50 ms |
 
-The scheduled task fires every 1 min; each run spawns `res.exe collect`,
-which exits early when no category is due. Worst-case spawn cost is
-bounded by the due-check path (~50–90 ms); actual measurement work only
-runs at category intervals (system 300 s, runtime 600 s, inventory
-3600 s, connectivity 900 s per `config.toml`).
+The scheduled task fires every 4 min (Issue #39: `TICK_SECONDS=240`,
+bounded by the freshness contract — worst-case observation gap
+`300 s interval + 240 s tick + run` ≈ 541 s < 600 s stale boundary);
+each run spawns `res.exe collect`, which exits early when no category
+is due. Worst-case spawn cost is bounded by the due-check path
+(~50–90 ms); actual measurement work only runs at category intervals
+(system 300 s, runtime 600 s, inventory 3600 s, connectivity 900 s
+per `config.toml`).
 
 ## Notification cost
 
@@ -71,13 +74,17 @@ Measured rates from the live window above:
   including WAL checkpointing — call it **≤ ~0.35 MiB/h worst case**,
   and retention (`storage::retention`, db_budget 16 MiB) bounds
   steady-state size regardless of rate.
-- Process spawns: scheduler ticks every 1 min → ≤ **1,440
-  `res.exe collect` spawns/day**, each ~50–90 ms wall (due-check path
-  when nothing is due) → **≤ ~2 min CPU-equivalent/day** for the
+- Process spawns: scheduler ticks every 4 min → ≤ **360
+  `res.exe collect` spawns/day** (was 1,440 at 1-min tick; the tick
+  was lengthened after the freshness-bound analysis above, not
+  because per-run cost changed), each ~50–90 ms wall (due-check path
+  when nothing is due) → **≤ ~30 s CPU-equivalent/day** for the
   no-work path; measurement work adds the per-category collector cost
   (~0.2 s for a full 4-category pass on this machine).
-- Queries/hooks are on-demand only: ~50 ms per read, ~90 ms per hook,
-  no background cost.
+- Queries/hooks are on-demand only: ~50 ms per read, and hook
+  invocations inside the 15-min check interval now early-exit before
+  the DB open/context build (Issue #39) — per-prompt cost is a state
+  file read + config load only.
 
 24 h projection: ≤ ~300 observations/day, ≤ ~13k sample rows/day
 pre-retention, DB steady-state bounded well under the 16 MiB budget;

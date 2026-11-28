@@ -481,6 +481,17 @@ fn hook_inner(runtime: Runtime) -> Result<bool, String> {
     let (cfg, _) =
         Config::load_or_default(&dirs.config_path()).map_err(|e| format!("config: {e}"))?;
 
+    // PLG-02 early gate: a non-session event inside the minimum check
+    // interval cannot produce a notification. Skip the DB open, the
+    // context build, and the state write entirely — this is the
+    // per-prompt cumulative cost path (Issue #39).
+    if !is_session_event
+        && let Some(last) = state.last_check_at
+        && now - last < (cfg.notification.min_check_interval_minutes.max(1) as i64) * 60_000
+    {
+        return Ok(false);
+    }
+
     // Open DB read-only. Missing/corrupt -> Unavailable notification
     // (once), never a normal "all ok" (PLG-05/07).
     let db = match Db::open_query(&dirs.db_path()) {

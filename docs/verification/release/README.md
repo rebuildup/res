@@ -9,7 +9,7 @@ candidate (`release-0-1-0`). Scope per spec §10–§12 and Issue #19.
 - WSL2: Ubuntu (kernel 6.18.58.1-microsoft-standard-WSL2), `res`
   installed via `cargo install --path . --locked` (cargo 1.100.0)
 - Binary: `target/release/res.exe` built from the release branch HEAD
-- Scheduler: Windows Task Scheduler task `res-collect` (every 1 min,
+- Scheduler: Windows Task Scheduler task `res-collect` (every 4 min,
   hidden via `run-hidden.vbs`/`wscript`)
 - Observation DB: `%LOCALAPPDATA%/res/resources.sqlite3`, schema v3
 

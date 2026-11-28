@@ -11,7 +11,7 @@
 //! - Linux/WSL: `systemd --user` timer + oneshot service. WSL without an
 //!   active systemd user session reports unsupported rather than faking
 //!   support (spec §29).
-//! - macOS: structure only (launchd not implemented).
+//! - macOS: launchd user agent (`~/Library/LaunchAgents`).
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -20,6 +20,15 @@ use crate::paths::ResDirs;
 
 /// Scheduler-facing registration name (task name / systemd unit stem).
 pub const REGISTRATION_NAME: &str = "res-collect";
+
+/// Scheduler tick period. Categories self-throttle via `next_due_at`
+/// (REQ-COL-07), so the tick only bounds how late a due category can
+/// start. The binding constraint is freshness: the shortest category
+/// interval is 300s and data goes stale at 2x interval (600s), so the
+/// worst-case observation gap `interval + tick + run` must stay well
+/// under 600s. 240s gives ~59s of margin (Issue #39 cumulative cost:
+/// 360 spawns/day instead of 1440).
+pub const TICK_SECONDS: u64 = 240;
 
 /// Which OS scheduler mechanism `res` uses on this platform.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -154,9 +163,11 @@ mod windows {
 
     pub fn register(dirs: &ResDirs) -> Result<String, String> {
         let vbs = write_wrapper(dirs)?;
-        // /sc minute /mo 1: tick every minute; categories self-throttle.
+        // /sc minute /mo N: tick every N minutes; categories
+        // self-throttle. N derives from TICK_SECONDS.
         // /f: overwrite an existing registration -> idempotent (AT-27).
         let action = format!("wscript.exe //nologo //B \"{}\"", vbs.display());
+        let mo = (TICK_SECONDS / 60).max(1).to_string();
         let status = Command::new("schtasks")
             .args([
                 "/create",
@@ -167,7 +178,7 @@ mod windows {
                 "/sc",
                 "minute",
                 "/mo",
-                "1",
+                &mo,
                 "/f",
             ])
             .stdin(std::process::Stdio::null())
@@ -179,8 +190,9 @@ mod windows {
             return Err(format!("schtasks /create exited with {status}"));
         }
         Ok(format!(
-            "task '{REGISTRATION_NAME}' -> wscript {} (every 1 min, hidden)",
-            vbs.display()
+            "task '{REGISTRATION_NAME}' -> wscript {} (every {}s, hidden)",
+            vbs.display(),
+            TICK_SECONDS
         ))
     }
 
@@ -281,10 +293,13 @@ mod systemd {
             "[Unit]\nDescription=res device resource collection\n\n\
              [Service]\nType=oneshot\nExecStart={exe_arg}\n"
         );
-        let timer = "[Unit]\nDescription=res device resource collection timer\n\n\
-             [Timer]\nOnCalendar=*:0/1\nPersistent=true\nUnit=res-collect.service\n\n\
+        // OnCalendar minute-step derived from TICK_SECONDS (240s -> */4).
+        let step = (TICK_SECONDS / 60).max(1);
+        let timer = format!(
+            "[Unit]\nDescription=res device resource collection timer\n\n\
+             [Timer]\nOnCalendar=*:0/{step}\nPersistent=true\nUnit=res-collect.service\n\n\
              [Install]\nWantedBy=timers.target\n"
-            .to_string();
+        );
         let dir = unit_dir()?;
         std::fs::create_dir_all(&dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
         std::fs::write(service_path()?, service).map_err(|e| format!("write service unit: {e}"))?;
@@ -300,7 +315,8 @@ mod systemd {
             ],
         )?;
         Ok(format!(
-            "systemd user timer '{REGISTRATION_NAME}.timer' enabled (every 1 min)"
+            "systemd user timer '{REGISTRATION_NAME}.timer' enabled (every {}s)",
+            TICK_SECONDS
         ))
     }
 
@@ -397,7 +413,7 @@ mod launchd {
              \x20  <string>{exe}</string>\n\
              \x20  <string>collect</string>\n\
              \x20 </array>\n\
-             \x20 <key>StartInterval</key><integer>60</integer>\n\
+             \x20 <key>StartInterval</key><integer>{tick}</integer>\n\
              \x20 <key>RunAtLoad</key><false/>\n\
              \x20 <key>StandardOutPath</key><string>{log}</string>\n\
              \x20 <key>StandardErrorPath</key><string>{log}</string>\n\
@@ -408,6 +424,7 @@ mod launchd {
              </dict>\n</plist>\n",
             exe = xml_escape(&exe.to_string_lossy()),
             log = xml_escape(&log.to_string_lossy()),
+            tick = TICK_SECONDS,
         )
     }
 
@@ -452,7 +469,8 @@ mod launchd {
             ])?;
         }
         Ok(format!(
-            "launchd agent '{LABEL}' registered in {domain} (every 60s)"
+            "launchd agent '{LABEL}' registered in {domain} (every {}s)",
+            TICK_SECONDS
         ))
     }
 
