@@ -15,7 +15,9 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use super::scan::{self, ScanOutcome};
 use crate::collector::{ObserveContext, ObserveError};
 use crate::config::expanded_inventory_roots;
-use crate::storage::{Category, InventoryEntry, Observation, ObservationBatch, Outcome, Sample};
+use crate::storage::{
+    Category, Db, InventoryEntry, Observation, ObservationBatch, Outcome, Sample,
+};
 
 fn now_ms() -> i64 {
     SystemTime::now()
@@ -221,7 +223,10 @@ fn batch_for(
 }
 
 /// `Collector::observe` implementation for the `inventory` category.
-pub fn observe_inventory(ctx: &ObserveContext<'_>) -> Result<Vec<ObservationBatch>, ObserveError> {
+pub fn observe_inventory(
+    ctx: &ObserveContext<'_>,
+    _db: &Db,
+) -> Result<Vec<ObservationBatch>, ObserveError> {
     let started = now_ms();
     let roots = expanded_inventory_roots(ctx.config);
 
@@ -420,11 +425,16 @@ mod tests {
         dir
     }
 
+    fn db() -> Db {
+        Db::open_writer(&tmpdir().join("t.sqlite3")).unwrap()
+    }
+
     fn ctx_for(cfg: &Config, deadline_secs: u64) -> ObserveContext<'_> {
         ObserveContext {
             deadline: Instant::now() + std::time::Duration::from_secs(deadline_secs),
             started_at_ms: now_ms(),
             config: cfg,
+            trigger: crate::collector::Trigger::Manual,
         }
     }
 
@@ -447,7 +457,7 @@ mod tests {
             label: None,
         }]);
         let ctx = ctx_for(&cfg, 30);
-        let batches = observe_inventory(&ctx).unwrap();
+        let batches = observe_inventory(&ctx, &db()).unwrap();
         assert_eq!(batches.len(), 1);
         let b = &batches[0];
         assert_eq!(b.observation.category, Category::Inventory);
@@ -475,7 +485,7 @@ mod tests {
             label: None,
         }]);
         let ctx = ctx_for(&cfg, 30);
-        let batches = observe_inventory(&ctx).unwrap();
+        let batches = observe_inventory(&ctx, &db()).unwrap();
         assert_eq!(batches.len(), 1);
         assert_eq!(batches[0].observation.outcome, Outcome::Failed);
         assert_eq!(
@@ -498,7 +508,7 @@ mod tests {
             },
         ]);
         let ctx = ctx_for(&cfg, 30);
-        let batches = observe_inventory(&ctx).unwrap();
+        let batches = observe_inventory(&ctx, &db()).unwrap();
         assert_eq!(batches.len(), 1);
         std::fs::remove_dir_all(&root).unwrap();
     }
@@ -507,7 +517,7 @@ mod tests {
     fn no_roots_is_success_not_failure() {
         let cfg = Config::default();
         let ctx = ctx_for(&cfg, 30);
-        let batches = observe_inventory(&ctx).unwrap();
+        let batches = observe_inventory(&ctx, &db()).unwrap();
         assert_eq!(batches.len(), 1);
         assert_eq!(batches[0].observation.outcome, Outcome::Success);
         assert_eq!(batches[0].observation.scope_key, "local");
@@ -522,7 +532,7 @@ mod tests {
         }]);
         let mut ctx = ctx_for(&cfg, 30);
         ctx.deadline = Instant::now() - std::time::Duration::from_secs(1);
-        let batches = observe_inventory(&ctx).unwrap();
+        let batches = observe_inventory(&ctx, &db()).unwrap();
         assert_eq!(batches.len(), 1);
         assert_eq!(batches[0].observation.outcome, Outcome::Partial);
         assert_eq!(

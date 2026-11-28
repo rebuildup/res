@@ -47,6 +47,8 @@ older = `stale`; never observed = `unknown`. See `freshness.rs`.
 | `LARGE_BUILD_ARTIFACTS` | info | `rust-build-artifact` inventory entries ≥ 1 GiB apparent (latest data obs per root) |
 | `LARGE_CACHE` | info | `package-cache` inventory entries ≥ 1 GiB apparent |
 | `INVENTORY_INCOMPLETE` | warning | inventory observation `partial` or `inventory.scan.complete=0` |
+| `SSH_UNREACHABLE` | warning | latest real probe status is a failure class (`timeout`, `connection_refused`, `dns_failure`, `proxy_failure`, `remote_command_failed`, `unknown_failure`) |
+| `SSH_AUTH_FAILED` | warning | latest real probe status is `authentication_failed` or `host_key_error` |
 
 Thresholds (config `thresholds.*`, REQ-DIA-04):
 
@@ -66,16 +68,17 @@ Thresholds (config `thresholds.*`, REQ-DIA-04):
 ## Not yet implemented (later Work Units)
 
 `LARGE_BUILD_ARTIFACTS`, `LARGE_CACHE`, `INVENTORY_INCOMPLETE` are live
-(#12, `inventory-collector.md`); `PORT_IN_USE` is emitted directly by
-`res ports --port` (#11), not by `evaluate`. Still pending:
-`SSH_UNREACHABLE`, `SSH_AUTH_FAILED` (#13), `HOST_CAPACITY_UNKNOWN` (#14).
-The full code list remains `REQ-DIA-03`; `diagnostics::CODES` lists what
-`evaluate` implements.
+(#12, `inventory-collector.md`); `SSH_UNREACHABLE`, `SSH_AUTH_FAILED` are
+live (#13, `connectivity-collector.md`); `PORT_IN_USE` is emitted
+directly by `res ports --port` (#11), not by `evaluate`. Still pending:
+`HOST_CAPACITY_UNKNOWN` (#14). The full code list remains `REQ-DIA-03`;
+`diagnostics::CODES` lists what `evaluate` implements.
 
 ## Surfacing
 
 `res status` emits all findings; `disk` emits `DISK_*` plus the
-inventory codes (`LARGE_*`, `INVENTORY_INCOMPLETE`); `cpu`/`memory`
-emit their domain's subset plus staleness/collection codes.
+inventory codes (`LARGE_*`, `INVENTORY_INCOMPLETE`); `ssh` emits
+`SSH_*` plus staleness/collection codes; `cpu`/`memory` emit their
+domain's subset plus staleness/collection codes.
 Human output prints `[severity] CODE: message`; `--json` puts findings
 in the envelope's `findings` array.

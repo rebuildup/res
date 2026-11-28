@@ -875,6 +875,81 @@ impl Db {
         Ok(out)
     }
 
+    /// Connectivity rows of one observation.
+    pub fn connectivity_results(
+        &self,
+        observation_id: &str,
+    ) -> StorageResult<Vec<ConnectivityResult>> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT target_key, probe_kind, status, duration_ms, error_code,
+                        consecutive_failures, next_probe_at
+                 FROM connectivity WHERE observation_id=?1
+                 ORDER BY target_key",
+            )
+            .map_err(StorageError::from)?;
+        let rows = stmt
+            .query_map(params![observation_id], |r| {
+                Ok(ConnectivityResult {
+                    target_key: r.get(0)?,
+                    probe_kind: r.get(1)?,
+                    status: r.get(2)?,
+                    duration_ms: r.get(3)?,
+                    error_code: r.get(4)?,
+                    consecutive_failures: r.get(5)?,
+                    next_probe_at: r.get(6)?,
+                })
+            })
+            .map_err(StorageError::from)?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(StorageError::from)
+    }
+
+    /// Latest real probe status per target, excluding `not_checked`
+    /// deferral rows (REQ-CON-06 backoff must not hide an ongoing
+    /// failure from diagnostics).
+    pub fn latest_connectivity_statuses(&self) -> StorageResult<Vec<ConnectivityStatus>> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT c.target_key, c.status, c.consecutive_failures,
+                        c.next_probe_at, o.finished_at
+                 FROM connectivity c
+                 JOIN observations o ON o.observation_id = c.observation_id
+                 WHERE c.status != 'not_checked'
+                 ORDER BY o.finished_at DESC, c.id DESC",
+            )
+            .map_err(StorageError::from)?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, Option<i64>>(3)?,
+                    r.get::<_, i64>(4)?,
+                ))
+            })
+            .map_err(StorageError::from)?;
+        let mut seen = std::collections::HashSet::new();
+        let mut out = Vec::new();
+        for row in rows {
+            let (target_key, status, consecutive_failures, next_probe_at, observed_at) =
+                row.map_err(StorageError::from)?;
+            if seen.insert(target_key.clone()) {
+                out.push(ConnectivityStatus {
+                    target_key,
+                    status,
+                    consecutive_failures,
+                    next_probe_at,
+                    observed_at,
+                });
+            }
+        }
+        Ok(out)
+    }
+
     /// All `collection_state` rows (status overview).
     pub fn all_collection_states(&self) -> StorageResult<Vec<CollectionState>> {
         let mut stmt = self

@@ -12,6 +12,7 @@ exit codes (this file does not repeat them).
 | `res disk [--top N] [--volume X] [--since D]` | latest volume snapshot + per-root storage-inventory top-N + optional per-volume `storage.available_bytes` stats |
 | `res cpu [--since D]` | latest `cpu.*` metrics + optional stats |
 | `res memory [--since D]` | latest `memory.*` metrics + optional stats |
+| `res ssh [--host H]` | per-configured-host latest probe status, failures, `next_probe_at`, freshness |
 
 All accept `--json`. `--since` accepts the shared duration syntax.
 `--volume` is a substring match on mount point, volume key, or inventory
@@ -19,6 +20,9 @@ root key. `--top` limits displayed inventory entries per root (default
 10; contract: `inventory-collector.md`). Inventory rows come from each
 root scope's latest *data* observation and carry outcome + scan
 completeness — partial scans are shown as partial (AT-12).
+`--host` on `ssh` matches the configured alias exactly; probe rows come
+from each host scope's latest *data* observation and `not_checked`
+deferrals are shown as such (contract: `connectivity-collector.md`).
 
 ## Read purity (REQ-CLI-01)
 

@@ -3,6 +3,7 @@ pub mod cli;
 pub mod collector;
 pub mod commands;
 pub mod config;
+pub mod connectivity;
 pub mod diagnostics;
 pub mod freshness;
 pub mod inventory;

@@ -255,6 +255,18 @@ pub struct ConnectivityResult {
     pub next_probe_at: Option<i64>,
 }
 
+/// Latest *real* probe status per target (`not_checked` deferral rows
+/// excluded) — the input for SSH_* diagnostics.
+#[derive(Clone, Debug)]
+pub struct ConnectivityStatus {
+    pub target_key: String,
+    pub status: String,
+    pub consecutive_failures: i64,
+    pub next_probe_at: Option<i64>,
+    /// `finished_at` of the observation that produced the row.
+    pub observed_at: i64,
+}
+
 /// A complete observation batch. All rows commit atomically or not at all
 /// (REQ-DATA-08).
 #[derive(Clone, Debug, Default)]
