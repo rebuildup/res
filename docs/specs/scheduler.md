@@ -14,6 +14,15 @@ One OS-level registration per user runs `res collect` on a fixed cadence.
 frequent without violating per-category intervals (REQ-COL-07). No
 resident service, daemon, or agent is required (REQ-COL-01, AT-01).
 
+The tick period is `TICK_SECONDS = 240` (4 minutes) on every platform.
+It is bounded below by freshness, not by category intervals: the
+shortest interval is 300s and data goes stale at 2x interval (600s),
+so the worst-case gap `interval + tick + run` must stay under 600s —
+240s leaves ~59s of margin. Longer ticks would trade measurement
+freshness for fewer no-op process spawns; the chosen value keeps the
+freshness contract intact while cutting scheduler spawns from
+1440/day to 360/day (Issue #39).
+
 Registration name is `res-collect` everywhere. Registration is
 idempotent: `setup` may run any number of times and leaves exactly one
 registration (AT-27). `uninstall` removes only this registration — never
@@ -22,8 +31,9 @@ other tasks, timers, or user settings (REQ-OPS-03).
 ## Windows: Task Scheduler
 
 - Registered via `schtasks /create /tn res-collect /tr <action>
-  /sc minute /mo 1 /f` as the current user — no elevation, no stored
-  credentials. `/f` makes re-registration idempotent.
+  /sc minute /mo 4 /f` as the current user — no elevation, no stored
+  credentials. `/f` makes re-registration idempotent. (`/mo` derives
+  from `TICK_SECONDS`.)
 - **Console window (R8/REQ-OPS-01):** P0-08 confirmed a console-subsystem
   exe launched by an interactive task gets a console allocated, and S4U
   registration was denied (0x80070005) on a non-elevated account. The
@@ -46,7 +56,8 @@ other tasks, timers, or user settings (REQ-OPS-03).
 - Units written to `$XDG_CONFIG_HOME/systemd/user/` (default
   `~/.config/systemd/user/`): `res-collect.service` (Type=oneshot,
   `ExecStart=<exe> collect`) and `res-collect.timer`
-  (`OnCalendar=*:0/1`, `Persistent=true`, `WantedBy=timers.target`).
+  (`OnCalendar=*:0/4`, `Persistent=true`, `WantedBy=timers.target`).
+  The calendar step derives from `TICK_SECONDS`.
 - Register: write units → `systemctl --user daemon-reload` →
   `systemctl --user enable --now res-collect.timer`.
 - Availability is probed via `systemctl --user show-environment`. WSL (or
@@ -61,7 +72,7 @@ other tasks, timers, or user settings (REQ-OPS-03).
 
 - A per-user LaunchAgent plist is written to
   `~/Library/LaunchAgents/res-collect.plist` with `Label=res-collect`,
-  `ProgramArguments=[<exe>, collect]`, `StartInterval=60`,
+  `ProgramArguments=[<exe>, collect]`, `StartInterval=240`,
   `RunAtLoad=false`, and stdout/stderr appended to
   `<data-dir>/scheduler.log`. `PATH` is pinned to the standard macOS
   locations plus Homebrew prefixes so `ssh`/`lsof`/`netstat` resolve.
