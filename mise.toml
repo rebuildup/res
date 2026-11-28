@@ -1,0 +1,51 @@
+# res project toolchain.
+# Rust itself is pinned by rust-toolchain.toml (canonical source); mise does
+# not duplicate that pin. Bun is pinned here only so Agent Skills management
+# (skills CLI) is reproducible on a fresh clone.
+
+[tools]
+bun = "1.4.5"
+
+[tasks.check]
+description = "Fast local quality gate: fmt check + clippy + tests"
+run = ["cargo fmt --all -- --check", "cargo clippy --all-targets -- -D warnings", "cargo test"]
+
+[tasks.build]
+description = "Build the res CLI"
+run = "cargo build"
+
+[tasks.test]
+description = "Run Rust tests"
+run = "cargo test"
+
+[tasks.fmt]
+description = "Format Rust code"
+run = "cargo fmt --all"
+
+[tasks.lint]
+description = "Run Rust lints"
+run = "cargo clippy --all-targets -- -D warnings"
+
+# Agent Skills lifecycle. Skills are project-local under .agents/skills/ and
+# committed together with skills-lock.json. Upstream pins live in the lock file.
+[tasks.skills-list]
+description = "List Agent Skills tracked in skills-lock.json"
+run = "bunx skills list"
+
+[tasks.skills-bootstrap]
+description = "Reinstall project-local Agent Skills from skills-lock.json on a fresh clone"
+run = "bunx skills experimental_install --frozen-lockfile -y"
+
+[tasks.skills-update]
+description = "Update tracked project-local Agent Skills non-interactively"
+run = "bunx skills update -p -y"
+
+# Worktree lifecycle entry points shared by every frontend (Worktrunk,
+# Orca, plain git). Must be idempotent.
+[tasks.worktree-setup]
+description = "Prepare a fresh worktree (fetch deps, verify toolchain)"
+run = "cargo fetch --locked && rustc --version"
+
+[tasks.worktree-teardown]
+description = "Release per-worktree resources on removal"
+run = "true"

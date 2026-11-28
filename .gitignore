@@ -1,0 +1,8 @@
+/target
+**/*.rs.bk
+*.log
+.tmp/
+.reference/
+.env
+.env.*
+!.env.example

@@ -1,0 +1,17 @@
+[package]
+name = "res"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "MIT"
+description = "Device Resource Utility - local-first device resource measurement and efficiency CLI"
+repository = "https://github.com/rebuildup/res"
+
+[[bin]]
+name = "res"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+
+[workspace]

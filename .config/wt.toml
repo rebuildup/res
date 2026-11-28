@@ -1,0 +1,7 @@
+# Project-shared Worktrunk hooks. Frontend-independent lifecycle entry points
+# live in mise tasks so Orca / plain git worktrees get the same treatment.
+[pre-start]
+setup = "mise run worktree-setup"
+
+[pre-remove]
+teardown = "mise run worktree-teardown"

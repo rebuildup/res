@@ -1,0 +1,4 @@
+# Vendored Agent Skills must stay byte-identical to skills-lock.json hashes.
+.agents/** -text
+skills-lock.json text eol=lf
+* text=auto

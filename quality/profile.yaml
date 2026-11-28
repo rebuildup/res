@@ -1,0 +1,81 @@
+# res quality profile
+# Canonical gate semantics per .agents/skills/quality-gate. Agent and CI call the
+# same entry points; CI never invents additional required check names.
+schema_version: 1
+
+stack:
+  primary_languages:
+    - rust
+  app_type: cli
+  framework: none
+  toolchain:
+    rust: rust-toolchain.toml
+  ci: github-actions
+
+gates:
+  fast:
+    command: 'mise run check'
+    components:
+      - 'cargo fmt --all -- --check'
+      - 'cargo clippy --all-targets -- -D warnings'
+      - 'cargo test'
+    cost_class: cheap
+    trigger: every worker change + every PR
+
+  integration:
+    command: 'mise run check'
+    components:
+      - fast
+      - 'phase0 probe suite when probe code or its inputs change (docs/verification/phase0)'
+    cost_class: cheap
+    trigger: pull_request to release branch + push to main
+    note: >-
+      res is a local-first CLI; there is no service, database server, or
+      deployed artifact in CI. Real-device / WSL / scheduler verification is
+      recorded under docs/verification/ and is not a hosted-CI gate.
+
+  release:
+    command: 'mise run check'
+    components:
+      - integration
+      - 'release notes + version bump review'
+    cost_class: cheap
+    trigger: release candidate freeze on release-x-y-z
+
+change_risk_mapping:
+  rust_source_or_manifest:
+    gate: fast
+  ci_workflow:
+    gate: integration
+  docs_only:
+    gate: fast
+    note: 'fmt/clippy/test still run; docs do not get a weaker gate, they just cannot break the build'
+  phase0_probe_code:
+    gate: integration
+    note: 'probe results are evidence, not product code; rerun probes when inputs change'
+
+ci:
+  workflow: .github/workflows/ci.yml
+  jobs:
+    - name: rust
+      command: 'cargo fmt --all -- --check && cargo clippy --all-targets -- -D warnings && cargo test'
+      triggers:
+        - pull_request
+        - push_to_main
+        - push_to_release_branch
+  required_status_checks_default: []
+  note: >-
+    ADR-0016 baseline: no fixed required status check names. Release-source
+    enforcement (base == main requires head == release-*) is a merge-executor
+    policy, not a status check.
+
+coverage_policy: >-
+  No coverage threshold. res correctness rests on documented invariants
+  (docs/specs) verified by targeted tests; measurement accuracy claims require
+  recorded probe evidence under docs/verification/.
+
+native_verification: >-
+  OS-specific behavior (Windows performance counters, WSL interop, Task
+  Scheduler, storage scanning) is verified on real machines and recorded as
+  evidence artifacts. CI on windows-latest may run the fast gate only;
+  device-bound checks stay manual/recorded until a repeatable runner exists.

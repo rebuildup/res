@@ -1,0 +1,31 @@
+# Phase 0 — technical verification
+
+Purpose: resolve the technical unknowns that gate the `res` implementation
+design, before product code is written. Each probe lives under
+`phase0/probes/` as a reproducible Rust crate; raw outputs and summaries are
+committed under this directory.
+
+## Scope
+
+Derived from the implementation plan's Phase 0 and the third-party review's
+added failure modes (review document pending upload — failure-mode items are
+marked `pending-input` until then):
+
+| ID | Question | Status |
+| --- | --- | --- |
+| P0-01 | SQLite concurrent access, WAL behavior, and disk-full behavior with the intended driver/settings | see `P0-01-sqlite.md` |
+| P0-02 | OS-specific measurement means on Windows (perf counters / PDH) and WSL2 (procfs) | see `P0-02-os-metrics.md` |
+| P0-03 | Windows/WSL interop boundaries for a single `res` invocation | see `P0-03-wsl-interop.md` |
+| P0-04 | Scheduler options (Task Scheduler vs WSL cron/systemd) for periodic collection | see `P0-04-scheduler.md` |
+| P0-05 | Existing agent runtimes' hook capabilities (Claude Code, Codex, OpenCode, Devin) | see `P0-05-agent-hooks.md` |
+| P0-06 | Storage scanning cost/behavior on realistic trees | see `P0-06-storage-scan.md` |
+| P0-07 | Cumulative execution cost of the intended collection loop | see `P0-07-cumulative-cost.md` |
+| P0-08 | Review-added failure modes | pending-input |
+
+Rules:
+
+- Record the exact environment (OS build, tool versions, driver versions) with
+  each result.
+- Unverified items stay `unverified`; do not report success without evidence.
+- Probe code is verification tooling, not product code; it may live outside
+  the shipped crate and is excluded from release artifacts.
