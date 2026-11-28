@@ -21,7 +21,8 @@ question. Internal query/render/arg handling is shared across commands.
 - `--since <duration>`: on time-series commands (`disk`, `cpu`, `memory`,
   `network`). Duration syntax: `<n>s|m|h|d`, compounds allowed (`1h30m`).
 - `disk --top <N>`, `disk --volume <name>`; `processes --sort cpu|memory`,
-  `processes --top <N>`; `ports --port <N>`; `ssh --host <alias>`.
+  `processes --top <N>`, `processes --pid <N>`; `ports --port <N>`;
+  `ssh --host <alias>`.
 - `refresh [system|runtime|inventory|connectivity|all]`: defaults to
   `system`. `--force` does not exist.
 - `--help` on every command (clap-provided).

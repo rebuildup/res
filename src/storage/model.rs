@@ -162,9 +162,29 @@ pub struct VolumeEntry {
     pub used_bytes: Option<i64>,
 }
 
-/// One process snapshot row. Command line and environment are never stored.
-#[derive(Clone, Debug)]
+/// One process snapshot row. Command line and environment are never stored
+/// (REQ-SEC-02). `cpu_time_ms` is the cumulative CPU time in milliseconds;
+/// `cpu_usage` is the interval percentage derived by the collector.
+#[derive(Clone, Debug, Default)]
 pub struct ProcessEntry {
+    pub pid: i64,
+    pub process_started_at: Option<i64>,
+    pub parent_pid: Option<i64>,
+    pub process_name: Option<String>,
+    pub executable_path: Option<String>,
+    pub working_directory: Option<String>,
+    /// CPU percent of one logical processor over the interval since the
+    /// previous observation; `None` on first observation or PID reuse.
+    pub cpu_usage: Option<f64>,
+    pub memory_bytes: Option<i64>,
+    /// Cumulative CPU time in milliseconds (platform counter units
+    /// normalized); `None` when the OS does not expose it.
+    pub cpu_time_ms: Option<i64>,
+}
+
+/// Read model of a `process_snapshot` row.
+#[derive(Clone, Debug, Default)]
+pub struct ProcessRow {
     pub pid: i64,
     pub process_started_at: Option<i64>,
     pub parent_pid: Option<i64>,
@@ -173,10 +193,46 @@ pub struct ProcessEntry {
     pub working_directory: Option<String>,
     pub cpu_usage: Option<f64>,
     pub memory_bytes: Option<i64>,
+    pub cpu_time_ms: Option<i64>,
+}
+
+/// One network interface snapshot row (REQ-RUN-04). Counters are
+/// cumulative octets since interface creation; deltas are derived by
+/// readers. Per-interface rows only — never summed across interfaces.
+#[derive(Clone, Debug, Default)]
+pub struct InterfaceEntry {
+    pub ifname: String,
+    /// OS link state, e.g. `up`/`down`/`unknown`; `None` when unavailable.
+    pub link_state: Option<String>,
+    /// Coarse class, e.g. `physical`/`loopback`/`virtual`/`tunnel`.
+    pub if_kind: Option<String>,
+    pub rx_bytes: Option<i64>,
+    pub tx_bytes: Option<i64>,
+}
+
+/// Read model of an `interface_snapshot` row.
+#[derive(Clone, Debug, Default)]
+pub struct InterfaceRow {
+    pub ifname: String,
+    pub link_state: Option<String>,
+    pub if_kind: Option<String>,
+    pub rx_bytes: Option<i64>,
+    pub tx_bytes: Option<i64>,
+}
+
+/// Read model of a `port_snapshot` row.
+#[derive(Clone, Debug, Default)]
+pub struct PortRow {
+    pub protocol: String,
+    pub local_address: String,
+    pub local_port: i64,
+    pub socket_state: String,
+    pub pid: Option<i64>,
+    pub process_started_at: Option<i64>,
 }
 
 /// One port snapshot row (TCP LISTEN / UDP bind).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct PortEntry {
     pub protocol: String,
     pub local_address: String,
@@ -209,6 +265,7 @@ pub struct ObservationBatch {
     pub inventory: Vec<InventoryEntry>,
     pub processes: Vec<ProcessEntry>,
     pub ports: Vec<PortEntry>,
+    pub interfaces: Vec<InterfaceEntry>,
     pub connectivity: Vec<ConnectivityResult>,
     /// When the next scheduled run of this (category, scope) is due.
     pub next_due_at: Option<i64>,

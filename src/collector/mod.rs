@@ -396,6 +396,14 @@ pub fn run_command(
                 trigger,
                 crate::system::collector::observe_system,
             ),
+            Category::Runtime => run_category(
+                &mut db,
+                &dirs.locks_dir(),
+                &cfg,
+                cat,
+                trigger,
+                crate::runtime::collector::observe_runtime,
+            ),
             _ => {
                 let sched = schedule(&cfg, cat);
                 if !sched.enabled {

@@ -5,7 +5,7 @@ use rusqlite::Connection;
 use super::StorageResult;
 
 /// On-disk schema version. Bump on any DDL change; migrations are additive.
-pub const SCHEMA_VERSION: u32 = 2;
+pub const SCHEMA_VERSION: u32 = 3;
 
 const SCHEMA_V1: &str = "
 CREATE TABLE IF NOT EXISTS environment (
@@ -135,12 +135,46 @@ CREATE TABLE IF NOT EXISTS volume_snapshot (
 CREATE INDEX IF NOT EXISTS idx_volume_obs ON volume_snapshot (observation_id);
 ";
 
+/// v3: runtime observation (REQ-RUN-01/04).
+/// - `process_snapshot.cpu_time_ms`: cumulative CPU time so interval usage
+///   can be derived between observations (nullable; older rows stay NULL).
+/// - `interface_snapshot`: latest NIC state/counters per observation.
+const SCHEMA_V3: &str = "
+CREATE TABLE IF NOT EXISTS interface_snapshot (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    observation_id TEXT NOT NULL REFERENCES observations(observation_id),
+    ifname         TEXT NOT NULL,
+    link_state     TEXT,
+    if_kind        TEXT,
+    rx_bytes       INTEGER,
+    tx_bytes       INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_interface_obs ON interface_snapshot (observation_id);
+";
+
 /// Apply pending migrations. Writer connections only.
 pub(crate) fn migrate(conn: &Connection) -> StorageResult<()> {
     conn.execute_batch(SCHEMA_V1)
         .map_err(|e| super::StorageError::Migration(e.to_string()))?;
     conn.execute_batch(SCHEMA_V2)
         .map_err(|e| super::StorageError::Migration(e.to_string()))?;
+    conn.execute_batch(SCHEMA_V3)
+        .map_err(|e| super::StorageError::Migration(e.to_string()))?;
+    // SQLite has no ADD COLUMN IF NOT EXISTS; check first.
+    let has_cpu_time: bool = conn
+        .prepare("PRAGMA table_info(process_snapshot)")
+        .and_then(|mut s| {
+            s.query_map([], |r| r.get::<_, String>(1))
+                .map(|mut rows| rows.any(|r| r.map(|n| n == "cpu_time_ms").unwrap_or(false)))
+        })
+        .map_err(|e| super::StorageError::Migration(e.to_string()))?;
+    if !has_cpu_time {
+        conn.execute(
+            "ALTER TABLE process_snapshot ADD COLUMN cpu_time_ms INTEGER",
+            [],
+        )
+        .map_err(|e| super::StorageError::Migration(e.to_string()))?;
+    }
     conn.execute(
         "INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('schema_version', ?1)",
         [SCHEMA_VERSION.to_string()],

@@ -7,5 +7,6 @@ pub mod diagnostics;
 pub mod freshness;
 pub mod output;
 pub mod paths;
+pub mod runtime;
 pub mod storage;
 pub mod system;

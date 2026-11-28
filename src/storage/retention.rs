@@ -21,6 +21,7 @@ pub struct RetentionStats {
     pub process_snapshot: u64,
     pub port_snapshot: u64,
     pub volume_snapshot: u64,
+    pub interface_snapshot: u64,
     pub connectivity: u64,
     pub observations: u64,
 }
@@ -32,6 +33,7 @@ impl RetentionStats {
             + self.process_snapshot
             + self.port_snapshot
             + self.volume_snapshot
+            + self.interface_snapshot
             + self.connectivity
             + self.observations
     }
@@ -55,8 +57,8 @@ const LATEST_DATA_OBS: &str = "
 ///
 /// - `samples`: numeric timeseries older than 7 days are deleted.
 /// - `storage_inventory`/`process_snapshot`/`port_snapshot`/
-///   `volume_snapshot`: latest-success-result tables — only rows of the
-///   latest data observation per (category, scope) survive.
+///   `volume_snapshot`/`interface_snapshot`: latest-success-result tables —
+///   only rows of the latest data observation per (category, scope) survive.
 /// - `connectivity`: latest result + up to 7 days of history.
 /// - `observations`: headers older than 7 days are deleted unless they
 ///   are a latest-data observation.
@@ -68,12 +70,13 @@ pub fn apply(tx: &Transaction<'_>, now_ms: i64) -> StorageResult<RetentionStats>
         .map_err(StorageError::from)? as u64;
 
     // Latest-result tables keep only the newest data observation's rows.
-    let mut latest_counts = [0u64; 4];
+    let mut latest_counts = [0u64; 5];
     for (i, table) in [
         "storage_inventory",
         "process_snapshot",
         "port_snapshot",
         "volume_snapshot",
+        "interface_snapshot",
     ]
     .iter()
     .enumerate()
@@ -90,6 +93,7 @@ pub fn apply(tx: &Transaction<'_>, now_ms: i64) -> StorageResult<RetentionStats>
         process_snapshot,
         port_snapshot,
         volume_snapshot,
+        interface_snapshot,
     ] = latest_counts;
 
     let connectivity = tx
@@ -119,6 +123,7 @@ pub fn apply(tx: &Transaction<'_>, now_ms: i64) -> StorageResult<RetentionStats>
         process_snapshot,
         port_snapshot,
         volume_snapshot,
+        interface_snapshot,
         connectivity,
         observations,
     })
