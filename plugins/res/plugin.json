@@ -1,0 +1,14 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "res",
+  "version": "0.1.2",
+  "description": "Device Resource Utility: surfaces stored device resource observations (disk, CPU, memory, ports, SSH) to the agent and points at `res` CLI commands for live detail.",
+  "license": "MIT",
+  "keywords": [
+    "resources",
+    "disk",
+    "observability",
+    "efficiency"
+  ],
+  "repository": "https://github.com/rebuildup/res"
+}

@@ -9,3 +9,5 @@ target/
 
 # skills CLI staging dir (agent-facing copies live in .agents/skills/)
 skills/
+# ...except plugin-packaged skills, which are distributable content
+!plugins/**/skills/

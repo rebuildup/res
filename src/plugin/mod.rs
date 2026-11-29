@@ -30,6 +30,9 @@ pub enum Runtime {
     /// Claude Code: `SessionStart`/`UserPromptSubmit` hooks emitting
     /// `{"hookSpecificOutput":{"hookEventName":..,"additionalContext":..}}`.
     ClaudeCode,
+    /// Codex: same `hookSpecificOutput`/`additionalContext` contract as
+    /// Claude Code (verified against the Codex hooks reference).
+    Codex,
     /// Plain-text stdout (runtime-agnostic fallback / testing).
     Plain,
 }
@@ -38,6 +41,7 @@ impl Runtime {
     pub fn parse(s: &str) -> Option<Self> {
         match s {
             "claude-code" => Some(Self::ClaudeCode),
+            "codex" => Some(Self::Codex),
             "plain" => Some(Self::Plain),
             _ => None,
         }
@@ -602,7 +606,7 @@ fn fnv1a(bytes: &[u8]) -> u64 {
 fn emit(runtime: Runtime, event: &str, text: &str) {
     match runtime {
         Runtime::Plain => println!("{text}"),
-        Runtime::ClaudeCode => {
+        Runtime::ClaudeCode | Runtime::Codex => {
             let hook_event = if event.is_empty() {
                 "SessionStart"
             } else {
