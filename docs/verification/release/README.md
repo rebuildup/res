@@ -46,4 +46,6 @@ unverified is claimed as passed.
   path
 - `deployment.md` — per-device CLI/Collector/Plugin installation and
   autonomous operation status (Issue #40)
+- `usability-eval.md` — end-to-end observe→notify→act evaluation with
+  real agent runtime tasks (control vs notification arms)
 - `evidence/` — raw outputs referenced above
