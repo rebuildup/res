@@ -632,7 +632,10 @@ mod tests {
     fn scheduled_skips_when_not_due() {
         let (dir, locks) = tmpdirs();
         let mut db = Db::open_writer(&dir.join("t.sqlite3")).unwrap();
-        let cfg = Config::default();
+        let mut cfg = Config::default();
+        // Push next_due_at a day out so the assertion cannot flake on a
+        // wall-clock step (observed once on ubuntu CI, Issue #62).
+        cfg.collection.system.interval_seconds = 86_400;
         // First manual run sets next_due_at in the future.
         run_category(
             &mut db,
