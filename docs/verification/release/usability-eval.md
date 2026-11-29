@@ -90,17 +90,20 @@ opencode 2.4.2, agy 1.5.18, dsh 0.2.0-rc.2, omp 19.2.1.
 - **Self-cost during eval**: `res hook plain` ~50–90 ms; DB growth
   consistent with `cumulative-cost.md` projections.
 
-## macOS real-device verification (in progress at write time)
+## macOS real-device verification
 
 - Reachability: Tailscale `mac` = 100.83.203.34; SSH alias
   `device-mac` (port 22223, key `id_ed25519_devices`) works. The older
   `devnode-mac-herdr-live` alias is stale — its IdentityFile under
   `setup-audit/herdr-readonly-20261026/` no longer exists.
-- Device: macOS 27.2.1 arm64. `~/res` cloned on `release-0-1-0`,
-  fast-forwarded to `307e9fd`. `cargo install --path . --locked`
-  running (concurrent with an unrelated hoxay-wt build).
-- Pending: install completion → `res setup` (launchd) → `res doctor` /
-  `res status` → record in `deployment.md`.
+- Device: macOS 27.2.1 arm64. `~/res` on `release-0-1-0`;
+  `cargo install --path . --locked` → `~/.cargo/bin/res` (0.1.0).
+- `res setup` registered launchd agent `res-collect`
+  (`StartInterval=240`); `res collect` executed all four categories;
+  `res doctor` all checks `ok`; `res status` all categories `fresh`;
+  `launchctl kickstart` verified. Full evidence in `deployment.md`.
+- No agent-runtime hook is configured on the Mac yet, so the
+  notification leg there is unwired (collector side fully live).
 
 ## Unmet items and reasons
 
@@ -110,5 +113,5 @@ opencode 2.4.2, agy 1.5.18, dsh 0.2.0-rc.2, omp 19.2.1.
 | pi/other runtime native adapter | Out of scope | Only contracts verified on real machines are shipped; pi injection was eval scaffolding, not a product adapter |
 | Codex runtime verification | Blocked | ChatGPT usage limit until 2026-11-30 |
 | Claude Code non-interactive verification | Blocked | OAuth expired on this machine during eval |
-| macOS collector/plugin live run | In progress | install building; launchd registration pending |
+| macOS collector/plugin live run | Collector verified live; plugin unwired | launchd collect works on real hardware; no agent runtime hook configured on the Mac |
 | 24 h soak | Representative-window extrapolation | documented in `cumulative-cost.md` |
