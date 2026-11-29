@@ -1,11 +1,31 @@
 [package]
-name = "res"
+name = "device-resource-utility"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.89"
 license = "MIT"
 description = "Device Resource Utility - local-first device resource measurement and efficiency CLI"
 repository = "https://github.com/rebuildup/res"
+readme = "README.md"
+keywords = ["resources", "monitoring", "cli", "system", "agent"]
+categories = ["command-line-utilities", "development-tools"]
+exclude = [
+    "/.agents/**",
+    "/.github/**",
+    "/.tmp/**",
+    "/docs/**",
+    "/quality/**",
+    "/AGENTS.md",
+    "/CLAUDE.md",
+    "/CONTRIBUTING.md",
+    "/mise.toml",
+    "/rust-toolchain.toml",
+    "/skills-lock.json",
+]
+
+[lib]
+name = "res"
+path = "src/lib.rs"
 
 [[bin]]
 name = "res"

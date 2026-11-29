@@ -10,13 +10,34 @@ registration.
 
 | Path | Command | Verified |
 | --- | --- | --- |
-| Install from source | `cargo install --path . --locked --force` (from a checkout of the release tag/SHA) | Yes — installed to `~/.cargo/bin/res` on this machine; `res --version` → `res 0.1.0` |
-| Update | re-run `cargo install --path . --locked --force` after `git pull`; `res doctor` confirms `cli_version` | Yes — same command is the update path; no self-update mechanism exists by design |
-| Uninstall binary | remove `res`/`res.exe` from PATH (e.g. `cargo uninstall res`) | Structural — standard cargo behavior; `res` leaves data/config behind intentionally |
+| Install from crates.io | `cargo install device-resource-utility` | Package-side verified — see below |
+| Install from source | `cargo install --path . --locked --force` (from a checkout of the release tag/SHA; development only) | Yes — installed to `~/.cargo/bin/res` on this machine; `res --version` → `res 0.1.0` |
+| Install from GitHub Release binary | download `res-<target>` archive from the release page, extract, place `res` on PATH | Workflow added (`release.yml`); first binary-bearing release pending next tag |
+| Update | `cargo install device-resource-utility --force` (crates.io) or re-run the source/binary path; `res doctor` confirms `cli_version` | Yes — same command is the update path; no self-update mechanism exists by design |
+| Uninstall binary | `cargo uninstall device-resource-utility` (or remove `res`/`res.exe` from PATH manually) | Structural — standard cargo behavior; `res` leaves data/config behind intentionally |
+
+### crates.io package verification (Issue #67)
+
+- Package name: `device-resource-utility` (`res` is taken on crates.io).
+  `[lib] name = "res"` / `[[bin]] name = "res"` keep the crate and CLI
+  names unchanged.
+- `cargo package` → 47 files, 502 KiB (119 KiB compressed): `src/`,
+  `Cargo.toml`, `Cargo.lock`, `README.md`, `LICENSE` only — dev files
+  excluded via `exclude`.
+- `cargo publish --dry-run` → package verified and upload simulated
+  successfully (aborted by dry-run as expected).
+- Installed the packaged crate locally (`cargo install --path
+  target/package/device-resource-utility-0.1.0 --force`) → `res 0.1.0`
+  on PATH; `res doctor` all checks ok; `res hook plain` emits the
+  expected notification payload. The packaged CLI alone supports
+  setup/doctor/Collector/Plugin.
+- Actual `cargo publish` and trusted-publisher configuration are pending
+  explicit approval; procedure in `docs/specs/distribution.md`.
 
 Build requirement: Rust toolchain via `mise` (`rust-toolchain.toml`),
-`cargo build --release` produces `target/release/res(.exe)` which can
-also be copied to any PATH directory manually.
+MSRV `rust-version = "1.89"`, `cargo build --release` produces
+`target/release/res(.exe)` which can also be copied to any PATH
+directory manually.
 
 ## Data, config, scheduler (`res setup` / `res doctor` / `res uninstall`)
 
@@ -70,10 +91,12 @@ implemented — device opt-in is required because a hook pointing at a
 missing binary produces shell noise even though `res` itself fails
 open):
 
-1. **Binary**: install per device via `cargo install --path
-   . --locked --force` from the release tag, or copy
-   `target/release/res` onto PATH. dotfiles may document the command
-   but should not auto-install on machines without a Rust toolchain.
+1. **Binary**: install per device via `cargo install
+   device-resource-utility` (crates.io, once published) or from a GitHub
+   Release binary archive; `cargo install --path . --locked --force`
+   from the release tag remains the development/fallback path. dotfiles
+   may document the command but should not auto-install on machines
+   without a Rust toolchain or before the crates.io package exists.
 2. **Config/scheduler**: run `res setup` once per device after install;
    `res doctor` verifies. Config is per-user (`%APPDATA%`/`~/.config`),
    not shared via dotfiles — device-specific `inventory.roots` and
