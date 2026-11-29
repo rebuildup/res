@@ -83,9 +83,12 @@ the enforceable bound):
 Rendering shows at most 4 important findings, truncates long
 messages/targets, keeps paths identifiable via their last two
 components, appends `… +N more (res context)`, and always ends with an
-actionable footer instructing the agent to run `res context` for live
-data (`Details: run … | Guidance: resource-efficiency`). `fit_budget`
-drops trailing lines before
+actionable footer naming the read command that best matches the
+notified finding kinds (`res disk` for `DISK_*`/`LARGE_*`, `res ssh`
+for `SSH_*`, `res ports` for `PORT_*`, `res memory` for `MEMORY_*`,
+`res cpu` for `CPU_*`, otherwise `res context`):
+`Details: run … for live data | Guidance: resource-efficiency`.
+`fit_budget` drops trailing lines before
 truncating the header.
 
 ## Dedup state and GC (REQ-PLG-06, R7)
