@@ -17,7 +17,7 @@ equivalent injection of `res hook` output).
 | --- | --- | --- | --- | --- | --- |
 | Windows 11 `UUU` | win32 x86_64 | cargo install + `target/release/res.exe` | Task Scheduler `res-collect`, PT4M, LastTaskResult=0 | Claude Code SessionStart + UserPromptSubmit → `res hook claude-code` | `deployment.md`, transcript evidence |
 | WSL2 Ubuntu | linux x86_64 | cargo install ELF | systemd user timer `*:0/4`, status=0/SUCCESS | none (no agent runtime inside WSL) | `deployment.md` |
-| macOS `mac` (100.83.203.34, arm64, macOS 27.2.1) | darwin aarch64 | `cargo install` in progress at eval time | launchd (StartInterval=240) — pending `res setup` | pending | this document, §macOS |
+| macOS `mac` (100.83.203.34, arm64, macOS 27.2.1) | darwin aarch64 | `cargo install` → `~/.cargo/bin/res` | launchd (StartInterval=240) | `~/.claude/settings.json` SessionStart + UserPromptSubmit → `res hook claude-code`; hook JSON output verified on-device | `deployment.md`, this document |
 | Linux (non-WSL) | — | no physical device | implementation + CI matrix only | — | `coverage.md` |
 
 Agent runtimes probed on Windows: Claude Code 2.1.332 (OAuth expired
@@ -56,10 +56,57 @@ opencode 2.4.2, agy 1.5.18, dsh 0.2.0-rc.2, omp 19.2.1.
   `…/2026-11-29T04-04-31-581Z_*.jsonl`.
 - **Assessment**: **notification delivery works; actionability did
   not.** The informational footer `Details: res context` was not
-  treated as an instruction. Filed as Issue #50 → fixed in PR #51
-  (footer now reads `Details: run `res context` for live data`).
-  Post-fix agent behavior is **not yet re-verified** — recorded as a
-  residual gap, not claimed.
+  treated as an instruction. Filed as Issue #50 → footer made
+  imperative (PR #51), then problem-specific per Issue #56 / PR #57.
+  Round-2 controlled experiments (S2b/S2c) verified the behavior
+  change — see below.
+
+### S2b — Controlled notification matrix (round 2, 360 s deadline)
+
+Same disk-pressure task, pi 1.6.1 `pi -p`, three delivery variants of
+the actual `res hook plain` payload (transcripts under
+`~/.pi/agent/sessions/--C--Users-rebui-Desktop-res-eval--/2026-11-29T04-38-*`):
+
+| Variant | Channel | Footer | `res` invoked | Completed ≤360 s |
+| --- | --- | --- | --- | --- |
+| `msg` | custom session message | `run `res context`` (post-#51) | no | no (124) |
+| `sysprompt` | appended to system prompt | `run `res context`` | yes (`res disk`, `res context`, `res disk --volume`) | no (124) — used res data, then continued deep scans |
+| `sysdir` | system prompt + explicit "run `res disk`/`res context` BEFORE own scans" | same | yes, as first action | **yes** — accurate top-5 + root-cause report, no deletions |
+
+Findings:
+
+1. **Channel salience dominates footer wording.** The custom-message
+   injection failed even with the imperative footer; system-prompt
+   injection (the same level Claude Code's `hook_additional_context`
+   occupies) produced `res` usage with the same footer.
+2. **Problem-specific direction matters.** Footer-only still timed
+   out; adding an explicit "reuse stored measurements before scanning"
+   directive produced the only completed run — the agent ran `res`
+   first, then used `gdu` for the directory breakdown it genuinely
+   needed.
+3. Product response: Issue #56 / PR #57 — the footer now names the
+   read command matching the finding kind (`res disk` for
+   `DISK_*`/`LARGE_*`, etc.).
+
+### S2c — Post-fix verification run (360 s deadline)
+
+Payload: current `res hook plain` output (`Details: run `res disk`…`)
+via system-prompt injection. Result: the agent ran `res --help`,
+`res disk`, `res status` **first** (footer followed), then discovered
+`res disk` only covers configured `inventory.roots` (`~/Desktop`,
+10.3 GiB of a 475 GiB drive) and fell back to PowerShell scans —
+timed out at 360 s.
+
+This surfaced a real usage boundary: **`res disk` inventory is
+roots-scoped by design; it cannot answer whole-drive breakdown
+questions.** Follow-up experiment: adding `~/AppData` as an
+`inventory.roots` entry exceeded even a 300 s deadline (AppData tree
+size) → `INVENTORY_INCOMPLETE` warning fired correctly (detection
+works), 0 entries stored. Config reverted. Conclusion: for
+whole-drive analysis agents need a dedicated analyzer (the successful
+run used `gdu`); `res` correctly provides volume/finding/artifact
+context but not recursive directory accounting. Recorded as a known
+scope boundary, not a defect — res is a monitor, not a disk analyzer.
 
 ### S3 — Real Claude Code session (ambient notification, unrelated task)
 
@@ -102,16 +149,24 @@ opencode 2.4.2, agy 1.5.18, dsh 0.2.0-rc.2, omp 19.2.1.
   (`StartInterval=240`); `res collect` executed all four categories;
   `res doctor` all checks `ok`; `res status` all categories `fresh`;
   `launchctl kickstart` verified. Full evidence in `deployment.md`.
-- No agent-runtime hook is configured on the Mac yet, so the
-  notification leg there is unwired (collector side fully live).
+- Plugin wiring (added during this eval): Claude Code 2.1.330
+  `~/.claude/settings.json` now runs `/Users/rebui/.cargo/bin/res hook
+  claude-code` on `SessionStart` + `UserPromptSubmit`. Verified
+  on-device: a test SessionStart payload returns valid
+  `hookSpecificOutput.additionalContext` JSON with the macOS headline
+  (`macos aarch64 | disk: /System/Volumes/VM 89% used …`). Codex CLI
+  0.171.0 is installed on the Mac but has no verified hook contract →
+  not wired.
 
 ## Unmet items and reasons
 
 | Item | Status | Reason |
 | --- | --- | --- |
-| Agent acts on notification (run `res context`) | Unmet → fix merged, re-verify pending | Footer was informational; Issue #50/PR #51 makes it imperative; no post-fix agent run yet |
-| pi/other runtime native adapter | Out of scope | Only contracts verified on real machines are shipped; pi injection was eval scaffolding, not a product adapter |
-| Codex runtime verification | Blocked | ChatGPT usage limit until 2026-11-30 |
-| Claude Code non-interactive verification | Blocked | OAuth expired on this machine during eval |
-| macOS collector/plugin live run | Collector verified live; plugin unwired | launchd collect works on real hardware; no agent runtime hook configured on the Mac |
+| Agent acts on notification | **Met on system-level channels** — imperative + problem-specific footer produced `res`-first behavior and the only deadline-completed run (S2b `sysdir`); post-fix product payload verified to trigger `res disk`/`res status` first (S2c) | Single-run samples per variant (MiniMax-M3); Claude Code channel assumed equivalent to system-prompt injection — not re-verified end-to-end due to OAuth expiry |
+| Whole-drive breakdown questions | **Scope boundary confirmed** | `res disk` covers configured `inventory.roots` only; `~/AppData` exceeds scan deadline → `INVENTORY_INCOMPLETE` (detection works). Agents must pair `res` context with a real analyzer (`gdu` worked) |
+| pi/other runtime native adapter | Out of scope | Only contracts verified on real machines are shipped; pi injection was eval scaffolding |
+| Codex runtime verification | Blocked | ChatGPT usage limit until 2026-11-30 (Windows); Mac Codex installed but contract unverified |
+| Claude Code non-interactive verification | Blocked | OAuth expired on Windows host during eval |
+| resource-efficiency skill availability | Pending distribution | Guidance line references the skill; not yet installed in any runtime (aude-skills release → skills-lock pending). The completed S2b run succeeded without it |
+| Linux non-WSL physical device | None available | CI + WSL2 coverage |
 | 24 h soak | Representative-window extrapolation | documented in `cumulative-cost.md` |
