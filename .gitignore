@@ -6,3 +6,6 @@ target/
 .env
 .env.*
 !.env.example
+
+# skills CLI staging dir (agent-facing copies live in .agents/skills/)
+skills/
