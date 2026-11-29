@@ -1,0 +1,113 @@
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  version-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tag must match Cargo.toml version
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          pkg=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          test "$tag" = "$pkg" || { echo "tag v$tag != package version $pkg"; exit 1; }
+
+  build:
+    needs: version-check
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            archive: zip
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            archive: tar.gz
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            archive: tar.gz
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            archive: tar.gz
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jdx/mise-action@v2
+      - name: Install Rust target
+        run: rustup target add ${{ matrix.target }}
+      - name: Build release binary
+        run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Package archive
+        shell: bash
+        run: |
+          name="res-${{ matrix.target }}"
+          bin="target/${{ matrix.target }}/release/res"
+          case "${{ matrix.os }}" in
+            windows-latest) bin="${bin}.exe" ;;
+          esac
+          mkdir -p "dist/$name"
+          cp "$bin" "dist/$name/res$( [ "${{ matrix.os }}" = windows-latest ] && echo .exe )"
+          cd dist
+          if [ "${{ matrix.archive }}" = zip ]; then
+            7z a -tzip "$name.zip" "$name" >/dev/null
+          else
+            tar -czf "$name.tar.gz" "$name"
+          fi
+          sha256sum "$name.${{ matrix.archive }}" > "$name.${{ matrix.archive }}.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: res-${{ matrix.target }}
+          path: dist/
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: res-*
+          merge-multiple: true
+          path: dist
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd dist
+          cat > notes.md <<'EOF'
+          Prebuilt binaries for this release. Install via `cargo install device-resource-utility` (crates.io) or download the archive for your target and place `res` on PATH, then run `res setup`.
+
+          ```
+          tar -xzf res-<target>.tar.gz
+          ./res-<target>/res setup
+          ```
+          EOF
+          gh release create "${GITHUB_REF_NAME}" --verify-tag \
+            --title "${GITHUB_REF_NAME}" --notes-file notes.md ./res-*
+
+  publish-crates:
+    # Trusted Publishing (OIDC) — runs only after a crates.io trusted
+    # publisher is configured for this repo/workflow and the repository
+    # variable CRATES_IO_PUBLISH is set to 'true'. Until then the job is
+    # skipped and crates.io publishing stays a manual `cargo publish`.
+    needs: version-check
+    if: vars.CRATES_IO_PUBLISH == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jdx/mise-action@v2
+      - name: Publish to crates.io
+        run: cargo publish --locked

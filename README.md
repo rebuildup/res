@@ -16,19 +16,21 @@ Command contracts: `docs/specs/`. Release verification:
 ## Install and operation
 
 ```bash
-cargo install --path . --locked --force   # puts `res` on PATH
-res setup                                  # config + data dir + OS scheduler
-res doctor                                 # health check (read-only)
-res status                                 # per-category freshness/outcome
-res context                                # agent-facing summary + findings
-res uninstall                              # remove scheduler; keep data
+cargo install device-resource-utility   # crates.io; puts `res` on PATH
+res setup                               # config + data dir + OS scheduler
+res doctor                              # health check (read-only)
+res status                              # per-category freshness/outcome
+res context                             # agent-facing summary + findings
+res uninstall                           # remove scheduler; keep data
 ```
 
-Supported environments for v0.1.0: Windows 11 and WSL2 (verified);
-Linux/macOS adapters are structural only. Agent plugin adapters exist
-for verified runtimes only — currently Claude Code (`res hook
-claude-code`). See `docs/verification/release/distribution.md` for the
-full install/update/uninstall/plugin/dotfiles policy.
+The crates.io package is `device-resource-utility` (`res` is taken on
+crates.io); it installs the `res` binary. Prebuilt binaries are also
+attached to each GitHub Release. A repository clone is not required for
+normal use — `cargo install --path .` is for development only.
+See `docs/specs/distribution.md` for the distribution contract and
+`docs/verification/release/distribution.md` for the
+install/update/uninstall/plugin/dotfiles policy.
 
 ## Development
 
