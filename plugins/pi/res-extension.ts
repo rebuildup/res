@@ -60,12 +60,11 @@ export default function (pi: ExtensionAPI) {
       if (event.messageType !== "user") return
       const text = await runResHook(sessionIdOf(ctx))
       if (!text) return
+      // Inject at system-prompt level: usability evaluation showed
+      // custom-message injection is ignored by the model, while
+      // system-prompt context reliably drives res usage.
       return {
-        message: {
-          customType: "res",
-          content: text,
-          display: false,
-        },
+        systemPrompt: `${event.systemPrompt}\n\n${text}`,
       }
     } catch {
       // Fail open.

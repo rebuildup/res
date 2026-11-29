@@ -89,7 +89,7 @@ actionable footer naming the read command that best matches the
 notified finding kinds (`res disk` for `DISK_*`/`LARGE_*`, `res ssh`
 for `SSH_*`, `res ports` for `PORT_*`, `res memory` for `MEMORY_*`,
 `res cpu` for `CPU_*`, otherwise `res context`):
-`Details: run … for live data | Guidance: resource-efficiency`.
+`Details: run … for stored detail | Guidance: resource-efficiency`.
 `fit_budget` drops trailing lines before
 truncating the header.
 
@@ -180,16 +180,37 @@ Marketplace (application/submission flow documented at
 docs.cursor.com); no Cursor-only adapter is shipped because the
 standard package is the portable surface.
 
+### Fail-open contract (including missing CLI)
+
+Every adapter must degrade silently when `res` is absent, broken, or
+uninstalled:
+
+- `res hook` itself always exits 0 and prints nothing on stdout for
+  internal failures (REQ-PLG-10).
+- The OpenCode and pi adapters spawn `res hook plain` with a 5 s
+  timeout; spawn errors, timeouts, and empty output all resolve to no
+  injection.
+- Bundled `hooks/hooks.json` (Claude Code / Codex) invokes `res hook`
+  by name. When the binary is missing the runtime reports a hook
+  error and continues the session — hook failures never gate the
+  runtime's own commands.
+- Plugin install never implies `res` is installed or configured;
+  `res setup` (OS scheduler registration) is a separate explicit user
+  operation. Adapters and skills must not run `res setup`/
+  `res uninstall` autonomously.
+
 ### Official marketplace submissions
 
-- Claude Code: submit the plugin to Anthropic's directory per
-  https://code.claude.com/docs/en/plugins/publish (marketplace entry
-  already validates via `claude plugin validate`).
-- Codex: plugins are discovered through marketplace repositories; the
-  `.agents/plugins/marketplace.json` entry is the submission surface.
-- Cursor: apply through the Cursor Marketplace program.
-- OpenCode / pi: no central official marketplace gate; git-sourced
-  packages are the canonical install path (pi additionally lists
-  `pi-package`-keyworded npm packages in its gallery — publishing the
-  root package to npm is a future option once an npm release process
-  exists).
+Distribution state is tracked separately per channel — a self-hosted
+marketplace entry is **not** an official listing:
+
+| Runtime | Self-hosted (done) | Official channel | State |
+| --- | --- | --- | --- |
+| Claude Code | `.claude-plugin/marketplace.json` in this repo | Anthropic plugin directory submission | pending — requirements: https://code.claude.com/docs/en/plugins/publish |
+| Codex | `.agents/plugins/marketplace.json` + legacy `.claude-plugin/` | Codex plugin directory / OpenAI curation | pending — marketplace repo is the submission surface |
+| Cursor | Agent Plugins `plugin.json` (standard) | Cursor Marketplace application | pending — docs.cursor.com marketplace program |
+| OpenCode | git package `plugins/opencode/` | npm registry (`@rebuildup/res-opencode`) | pending — requires npm publish credentials |
+| pi | git package via root `package.json` `pi` manifest | npm registry `device-resource-utility` (name verified available) + pi gallery (`pi-package` keyword) | pending — requires `npm login`/token; package is publish-ready |
+
+npm publishing is the remaining formal registry path for OpenCode and
+pi; it is blocked on npm account credentials, not on packaging.

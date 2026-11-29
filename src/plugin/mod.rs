@@ -366,7 +366,7 @@ fn render(ctx: &crate::commands::ContextData, decision: &Decision, now: i64) -> 
             ));
         }
         lines.push(format!(
-            "Details: run `{}` for live data | Guidance: resource-efficiency",
+            "Details: run `{}` for stored detail | Guidance: resource-efficiency",
             detail_command(&decision.findings)
         ));
     }
