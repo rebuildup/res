@@ -10,7 +10,8 @@ registration.
 
 | Path | Command | Verified |
 | --- | --- | --- |
-| Install from crates.io | `cargo install device-resource-utility` | Package-side verified — see below |
+| Install from crates.io | `cargo install device-resource-utility` | Yes — `cargo install` from the registry installs `res 0.1.1` (verified 2026-11-29) |
+| Install via pc-setup/mise (standard device path) | `"cargo:device-resource-utility"` in `mise.global.toml` → `mise install` | Yes — pc-setup PR #270; applied on Windows/WSL2/macOS, `res 0.1.1` via mise shims |
 | Install from source | `cargo install --path . --locked --force` (from a checkout of the release tag/SHA; development only) | Yes — installed to `~/.cargo/bin/res` on this machine; `res --version` → `res 0.1.0` |
 | Install from GitHub Release binary | download `res-<target>` archive from the release page, extract, place `res` on PATH | Workflow added (`release.yml`); first binary-bearing release pending next tag |
 | Update | `cargo install device-resource-utility --force` (crates.io) or re-run the source/binary path; `res doctor` confirms `cli_version` | Yes — same command is the update path; no self-update mechanism exists by design |
@@ -117,7 +118,11 @@ open):
 ## Update/rollback notes
 
 - `res` has no auto-update; upgrading = reinstall binary + `res
-  doctor`. Schema migrations are handled inside `res` on open
+  doctor`. **Scheduler caveat**: registration embeds the absolute exe
+  path (`current_exe()`), and mise `cargo:` installs are versioned
+  (`installs/<tool>/<version>/bin/`). After `mise upgrade` (or any
+  binary-path change), re-run `res setup` so the scheduler points at
+  the new exe. Tracked as Issue #71. Schema migrations are handled inside `res` on open
   (`schema_meta`); rolling back the binary across a schema bump is not
   guaranteed — keep the previous binary only within the same schema
   version.
