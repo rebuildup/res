@@ -160,16 +160,47 @@ context including the dominant consumer once roots cover it.
   (`macos aarch64 | disk: /System/Volumes/VM 89% used …`). Codex CLI
   0.171.0 is installed on the Mac but has no verified hook contract →
   not wired.
+- **Real hook E2E (final convergence)**: `claude -p` session in
+  `~/res-eval` fired the hook 3 times; transcript
+  `~/.claude/projects/-Users-rebui-res-eval/19391af4-….jsonl` contains
+  `hook_success` + `hook_additional_context` entries carrying the
+  current problem-specific footer (`Details: run `res disk` …`). The
+  agent turn itself was blocked by account billing ("payment past
+  due", same on both hosts) — delivery path fully verified, agent
+  behavior on the real runtime remains untested for environmental
+  reasons only.
+
+## Injection ↔ product contract equivalence
+
+The pi experiments injected `res hook plain` stdout into the system
+prompt. The production `claude-code` adapter emits the same text as
+`hookSpecificOutput.additionalContext`, which Claude Code renders as
+`<system-reminder>` inside a **system-role** API message (verified in
+the restro-pv transcript api-request-blob and again in the macOS E2E
+transcript above). Both therefore reach the model at system-prompt
+salience — the channel the round-2 experiments identified as
+effective. The plain adapter's stdout contract is what the experiments
+relayed verbatim, so wording results transfer; only the envelope
+differs (plain text vs JSON wrapper), which does not affect content.
+
+## Generalizable findings → upstream
+
+Recorded for reuse in skill authoring and skill delivery:
+
+- `rebuildup/aude-skills#223` — imperative, problem-specific,
+  command-naming guidance text; channel salience dominates wording
+- `rebuildup/skill-graph#336` — injection surface salience and
+  actionable-pointer design for skill delivery
 
 ## Unmet items and reasons
 
 | Item | Status | Reason |
 | --- | --- | --- |
-| Agent acts on notification | **Met on system-level channels** — imperative + problem-specific footer produced `res`-first behavior and the only deadline-completed run (S2b `sysdir`); post-fix product payload verified to trigger `res disk`/`res status` first (S2c) | Single-run samples per variant (MiniMax-M3); Claude Code channel assumed equivalent to system-prompt injection — not re-verified end-to-end due to OAuth expiry |
+| Agent acts on notification | **Met on system-level channels** — imperative + problem-specific footer produced `res`-first behavior and the only deadline-completed run (S2b `sysdir`); post-fix product payload verified to trigger `res disk`/`res status` first (S2c); real `claude-code` hook E2E on macOS confirms identical contract delivery | Single-run samples per variant (MiniMax-M3); real-runtime agent turn blocked by account billing on both hosts — delivery verified, behavior assumed equivalent to system-prompt injection arm |
 | Whole-drive breakdown questions | **Partial — tuned on Windows host** | `res disk` covers configured `inventory.roots`; `~/AppData` + 300 s deadline yields partial-but-decisive data (vhdx culprit surfaced). Full recursive accounting remains out of scope — agents pair `res` with `gdu` etc. |
 | pi/other runtime native adapter | Out of scope | Only contracts verified on real machines are shipped; pi injection was eval scaffolding |
-| Codex runtime verification | Blocked | ChatGPT usage limit until 2026-11-30 (Windows); Mac Codex installed but contract unverified |
-| Claude Code non-interactive verification | Blocked | OAuth expired on Windows host during eval |
+| Codex runtime verification | Blocked | ChatGPT usage limit until 2026-11-30 (Windows); Mac Codex logged in but hook contract unverified → not wired |
+| Claude Code agent-turn verification | Blocked (environmental) | Account billing past due on both hosts; hook delivery itself verified on macOS real session |
 | resource-efficiency skill availability | Pending distribution | Guidance line references the skill; not yet installed in any runtime (aude-skills release → skills-lock pending). The completed S2b run succeeded without it |
 | Linux non-WSL physical device | None available | CI + WSL2 coverage |
 | 24 h soak | Representative-window extrapolation | documented in `cumulative-cost.md` |
