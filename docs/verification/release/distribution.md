@@ -134,3 +134,44 @@ open):
   version.
 - `res uninstall` never deletes observations; re-`setup` resumes
   collection against the same DB.
+
+## Agent Plugin distribution (Issue #74, verified 2026-11-29)
+
+Plugin package lives at `plugins/res/` (Agent Plugins 1.0.0) with
+marketplaces at `.claude-plugin/marketplace.json` and
+`.agents/plugins/marketplace.json`. Verified on this machine:
+
+- `claude plugin validate ./plugins/res` and `claude plugin validate .`
+  → both pass (README install line added per validator advice).
+- `claude plugin marketplace add <repo>` + `claude plugin install
+  res@rebuildup` → installed (scope: user); `claude plugin details res`
+  shows Skills(1) res + Hooks(2) SessionStart/UserPromptSubmit. The two
+  pre-existing manual `res hook claude-code` entries in
+  `~/.claude/settings.json` were removed — plugin is now the single
+  provider (no duplicate injection).
+- `codex plugin marketplace add <repo>` → marketplace `rebuildup`
+  registered; `codex plugin add res@rebuildup` → installed+enabled,
+  cache contains `plugin.json`, `hooks/hooks.json`, `skills/res/SKILL.md`.
+  First Codex session requires one-time hook trust review (`/hooks`).
+- OpenCode: `"plugins": ["<abs path>/plugins/opencode"]` in global
+  `opencode.json` → `opencode plugin list`/server log shows
+  `loading plugin .../plugins/opencode/index.ts` with no errors; a real
+  `opencode run` session produced `plugin-state-ses_*.json` with
+  `content_hash` set — the hook emitted and the text was pushed into
+  `event.system`.
+- pi: `pi install <repo>` (local path; `git:github.com/rebuildup/res`
+  is the post-merge path) → `pi -p` session produced
+  `plugin-state-<uuid>.json` with `content_hash` set — the extension's
+  `before_agent_start` handler ran `res hook plain` and injected the
+  notification as a session message.
+- `res hook codex` emits the identical `hookSpecificOutput` JSON as
+  `claude-code` (verified against Codex hooks reference; same stdin
+  fields `hook_event_name`/`session_id`).
+
+Known gaps: Claude Code agent-turn verification is blocked by expired
+OAuth on this machine (hook delivery path itself was verified on
+macOS); Codex agent-turn is quota-limited until 11/30 — install and
+hook-materialization are verified, first-run trust review pending.
+Cursor has no local CLI for verification; the package follows the
+Agent Plugins standard Cursor consumes — marketplace submission is a
+follow-up.

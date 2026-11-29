@@ -1,0 +1,20 @@
+{
+  "name": "rebuildup",
+  "interface": {
+    "displayName": "rebuildup"
+  },
+  "plugins": [
+    {
+      "name": "res",
+      "source": {
+        "source": "local",
+        "path": "./plugins/res"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    }
+  ]
+}

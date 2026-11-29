@@ -1,0 +1,16 @@
+{
+  "name": "@rebuildup/res-opencode",
+  "version": "0.1.2",
+  "description": "OpenCode plugin for res (Device Resource Utility): injects stored resource findings as context. Requires the `res` CLI on PATH.",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./index.ts"
+  },
+  "files": [
+    "index.ts"
+  ],
+  "dependencies": {
+    "@opencode/plugin": "2.3.2"
+  }
+}

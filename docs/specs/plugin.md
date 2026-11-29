@@ -15,6 +15,7 @@ The hook never blocks or gates the runtime's own commands
 
 ```text
 res hook claude-code    # SessionStart/UserPromptSubmit-style hooks
+res hook codex          # Codex hooks (same hookSpecificOutput contract)
 res hook plain          # plain-text stdout fallback / testing
 ```
 
@@ -36,6 +37,7 @@ context-injection contract has been verified against the real product
 | Adapter | Events consumed | Output contract |
 | --- | --- | --- |
 | `claude-code` | `SessionStart`, `UserPromptSubmit`, other hook events | `{"hookSpecificOutput":{"hookEventName":<event>,"additionalContext":<text>}}` on stdout |
+| `codex` | `SessionStart`, `UserPromptSubmit` (Codex bundled plugin hooks) | identical to `claude-code` — Codex accepts the same `hookSpecificOutput`/`additionalContext` shape |
 | `plain` | any | the rendered text on stdout |
 
 `SessionStart` events always inject the short environment summary and
@@ -87,7 +89,7 @@ actionable footer naming the read command that best matches the
 notified finding kinds (`res disk` for `DISK_*`/`LARGE_*`, `res ssh`
 for `SSH_*`, `res ports` for `PORT_*`, `res memory` for `MEMORY_*`,
 `res cpu` for `CPU_*`, otherwise `res context`):
-`Details: run … for live data | Guidance: resource-efficiency`.
+`Details: run … for stored detail | Guidance: resource-efficiency`.
 `fit_budget` drops trailing lines before
 truncating the header.
 
@@ -123,3 +125,99 @@ failing, or the CLI uninstalled.
 `notification.critical_renotify_minutes` in `config.toml`
 (`docs/specs/configuration.md`). Missing config falls back to defaults
 so a fresh machine still gets a working hook.
+
+## Plugin package distribution
+
+The repository ships an Agent Plugins 1.0.0 package at `plugins/res/`
+(`plugin.json` + `skills/` + `hooks/hooks.json`). The package contains
+no observation or diagnostic logic — bundled hooks only invoke `res
+hook` on `PATH`, and the `res` skill only documents CLI usage. The CLI
+(`cargo install device-resource-utility`) is a prerequisite; runtimes
+fail open when it is absent.
+
+### Marketplaces
+
+- `.claude-plugin/marketplace.json` (repo root): Claude Code marketplace.
+  Codex also reads this file as a legacy-compatible marketplace.
+- `.agents/plugins/marketplace.json`: Codex marketplace.
+
+Install paths:
+
+```text
+# Claude Code
+claude plugin marketplace add rebuildup/res
+claude plugin install res@rebuildup        # or /plugin install res@rebuildup
+
+# Codex
+codex plugin marketplace add rebuildup/res
+codex plugin add res@rebuildup             # hooks require one-time trust review in /hooks
+
+# OpenCode (git package with subdirectory selector)
+opencode plugin add 'github:rebuildup/res#main::path:plugins/opencode'
+
+# pi (git package; repo-root package.json carries the pi manifest)
+pi install git:github.com/rebuildup/res
+```
+
+### Runtime adapters outside the Agent Plugin package
+
+- `plugins/opencode/` — OpenCode server plugin (`@opencode/plugin`).
+  On the session `context` hook it spawns `res hook plain` and appends
+  the text to `event.system`. Fails open on missing binary, timeout
+  (5 s), or any error.
+- `plugins/pi/res-extension.ts` — pi extension. On `before_agent_start`
+  (user-message runs only) it spawns `res hook plain` and returns the
+  chained `systemPrompt` with the text appended — system-prompt-level
+  injection is the channel proven effective in usability evaluation;
+  custom `message` injection was observed to be ignored. Fails open
+  identically.
+- Root `package.json` exposes the pi manifest (`pi.extensions`,
+  `pi.skills` pointing at `plugins/res/skills`) so `pi install` from
+  git resolves both the extension and the skill.
+
+### Cursor
+
+`plugins/res/plugin.json` follows the Agent Plugins standard that
+Cursor consumes. Cursor-specific distribution is via the Cursor
+Marketplace (application/submission flow documented at
+docs.cursor.com); no Cursor-only adapter is shipped because the
+standard package is the portable surface.
+
+### Fail-open contract (including missing CLI)
+
+Every adapter must degrade silently when `res` is absent, broken, or
+uninstalled:
+
+- `res hook` itself always exits 0. Internal failures produce no
+  stdout — with one deliberate exception: an unreadable/missing
+  observation DB yields a single bounded `unavailable` notification
+  (REQ-PLG-05), never a normal "all ok".
+- The OpenCode and pi adapters spawn `res hook plain` with a 5 s
+  timeout; spawn errors, timeouts, and empty output all resolve to no
+  injection.
+- Bundled `hooks/hooks.json` (Claude Code / Codex) invokes `res hook`
+  by name. When the binary is missing the runtime reports a
+  non-blocking hook error per event and continues the session —
+  cosmetic stderr noise only; the development workflow is unchanged.
+  Hook commands cannot portably probe for the binary across cmd/sh,
+  so this noise is accepted over a shell-specific guard.
+- Plugin install never implies `res` is installed or configured;
+  `res setup` (OS scheduler registration) is a separate explicit user
+  operation. Adapters and skills must not run `res setup`/
+  `res uninstall` autonomously.
+
+### Official marketplace submissions
+
+Distribution state is tracked separately per channel — a self-hosted
+marketplace entry is **not** an official listing:
+
+| Runtime | Self-hosted (done) | Official channel | State |
+| --- | --- | --- | --- |
+| Claude Code | `.claude-plugin/marketplace.json` in this repo | Anthropic plugin directory submission | pending — requirements: https://code.claude.com/docs/en/plugins/publish |
+| Codex | `.agents/plugins/marketplace.json` + legacy `.claude-plugin/` | Codex plugin directory / OpenAI curation | **constrained** — plugins bundling lifecycle hooks may be ineligible for the official directory; self-hosted marketplace remains the distribution path unless OpenAI confirms hook support |
+| Cursor | Agent Plugins `plugin.json` (standard) | Cursor Marketplace application | pending — docs.cursor.com marketplace program |
+| OpenCode | git package `plugins/opencode/` | npm registry (`@rebuildup/res-opencode`) | pending — requires npm publish credentials |
+| pi | git package via root `package.json` `pi` manifest | npm registry `device-resource-utility` (name verified available) + pi gallery (`pi-package` keyword) | pending — requires `npm login`/token; package is publish-ready |
+
+npm publishing is the remaining formal registry path for OpenCode and
+pi; it is blocked on npm account credentials, not on packaging.

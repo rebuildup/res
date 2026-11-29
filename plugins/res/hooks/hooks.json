@@ -1,0 +1,27 @@
+{
+  "description": "res agent notifications: inject stored resource findings as additional context. Shared by Claude Code and Codex plugin loaders; the hookSpecificOutput contract is identical.",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "res hook claude-code",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "res hook claude-code",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}
