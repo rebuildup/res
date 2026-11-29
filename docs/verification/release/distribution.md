@@ -118,11 +118,17 @@ open):
 ## Update/rollback notes
 
 - `res` has no auto-update; upgrading = reinstall binary + `res
-  doctor`. **Scheduler caveat**: registration embeds the absolute exe
-  path (`current_exe()`), and mise `cargo:` installs are versioned
-  (`installs/<tool>/<version>/bin/`). After `mise upgrade` (or any
-  binary-path change), re-run `res setup` so the scheduler points at
-  the new exe. Tracked as Issue #71. Schema migrations are handled inside `res` on open
+  doctor`. **Scheduler path stability (Issue #71, fixed)**: scheduled
+  jobs no longer depend on the versioned exe path. Windows Task
+  Scheduler runs a generated VBS that resolves `res` via PATH
+  (a `res --version` probe) with the setup-time exe as fallback; systemd/launchd
+  run `<data-dir>/res-collect.sh`, which snapshots the interactive
+  PATH, prefers PATH-resolved `res`, and falls back to the setup-time
+  exe. `mise upgrade`, `cargo install` updates, and old-version
+  directory removal therefore keep autonomous observation working
+  without re-running `res setup` (re-running `setup` refreshes the
+  PATH snapshot and fallback exe). Requires one `res setup` re-run on
+  devices registered before this change. Schema migrations are handled inside `res` on open
   (`schema_meta`); rolling back the binary across a schema bump is not
   guaranteed — keep the previous binary only within the same schema
   version.

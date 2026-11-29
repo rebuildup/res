@@ -38,11 +38,16 @@ other tasks, timers, or user settings (REQ-OPS-03).
   exe launched by an interactive task gets a console allocated, and S4U
   registration was denied (0x80070005) on a non-elevated account. The
   chosen mechanism is therefore a windowless host: `setup` generates
-  `<data-dir>/run-hidden.vbs` containing
-  `Wscript.Shell.Run """<exe>"" collect", 0, True` and registers the task
-  to run `wscript.exe //nologo //B <vbs>`. Window style `0` gives the
-  child no console; `res` itself stays a console-subsystem binary so
-  interactive CLI use is unchanged.
+  `<data-dir>/run-hidden.vbs` which resolves `res` via PATH at run
+  time (a `res --version` probe, which also detects shims whose
+  versioned target is gone) and falls back to the exe captured at setup,
+  then runs it window-hidden via `Wscript.Shell.Run ... , 0, True`.
+  The task runs `wscript.exe //nologo //B <vbs>`. Window style `0`
+  gives the child no console; `res` itself stays a console-subsystem
+  binary so interactive CLI use is unchanged. PATH resolution keeps
+  the registration valid across install-method and version changes
+  (e.g. mise upgrades); `where` distinguishes "not on PATH" from a
+  failed run so the fallback only fires when PATH has no `res`.
 - Headless safety: `main` calls `ensure_std_handles()` on Windows; when
   std handles are missing/invalid (no console), they are pointed at `NUL`
   so `println!`/`eprintln!` cannot panic inside scheduled runs
@@ -54,10 +59,18 @@ other tasks, timers, or user settings (REQ-OPS-03).
 ## Linux / WSL: systemd user timer
 
 - Units written to `$XDG_CONFIG_HOME/systemd/user/` (default
-  `~/.config/systemd/user/`): `res-collect.service` (Type=oneshot,
-  `ExecStart=<exe> collect`) and `res-collect.timer`
-  (`OnCalendar=*:0/4`, `Persistent=true`, `WantedBy=timers.target`).
-  The calendar step derives from `TICK_SECONDS`.
+  `~/.config/systemd/user/`): `res-collect.service` (Type=oneshot) and
+  `res-collect.timer` (`OnCalendar=*:0/4`, `Persistent=true`,
+  `WantedBy=timers.target`). The calendar step derives from
+  `TICK_SECONDS`.
+- `ExecStart` points at a generated launcher script
+  `<data-dir>/res-collect.sh` (mode 0755) rather than the executable
+  itself. The script snapshots the interactive PATH at setup, prefers
+  `res` resolved via PATH at run time, and falls back to the exe seen
+  by `res setup` — so registrations survive install-method and version
+  changes (mise upgrades, `cargo install` updates) without re-running
+  setup. Service managers hand processes a minimal PATH, which is why
+  the snapshot is embedded in the script.
 - Register: write units → `systemctl --user daemon-reload` →
   `systemctl --user enable --now res-collect.timer`.
 - Availability is probed via `systemctl --user show-environment`. WSL (or
@@ -65,24 +78,28 @@ other tasks, timers, or user settings (REQ-OPS-03).
   as unavailable — support is never assumed (spec §29, P0-04 lingering
   caveat). `Persistent=true` catches up one missed run after downtime.
 - `is_registered`: `systemctl --user is-enabled res-collect.timer`.
-- `unregister`: `disable --now` the timer, remove both unit files,
-  `daemon-reload`.
+- `unregister`: `disable --now` the timer, remove both unit files and
+  the launcher script, `daemon-reload`.
 
 ## macOS: launchd user agent
 
 - A per-user LaunchAgent plist is written to
   `~/Library/LaunchAgents/res-collect.plist` with `Label=res-collect`,
-  `ProgramArguments=[<exe>, collect]`, `StartInterval=240`,
-  `RunAtLoad=false`, and stdout/stderr appended to
-  `<data-dir>/scheduler.log`. `PATH` is pinned to the standard macOS
-  locations plus Homebrew prefixes so `ssh`/`lsof`/`netstat` resolve.
+  `ProgramArguments=[<data-dir>/res-collect.sh]` — the same generated
+  launcher script used by systemd (PATH snapshot + PATH-first
+  resolution + exe fallback), so the registration survives install
+  and version changes. `StartInterval=240`, `RunAtLoad=false`, and
+  stdout/stderr appended to `<data-dir>/scheduler.log`. `PATH` is
+  pinned to the standard macOS locations plus Homebrew prefixes so
+  `ssh`/`lsof`/`netstat` resolve.
 - Register: `launchctl bootout gui/<uid>/res-collect` (best-effort,
   idempotency) → `launchctl bootstrap gui/<uid> <plist>`; on older
   macOS without `bootstrap`, falls back to `launchctl load -w`.
   `gui/<uid>` targets the logged-in user's session — no daemon, no
   elevation (REQ-COL-01/07).
 - `is_registered`: `launchctl print gui/<uid>/res-collect` exit status.
-- `unregister`: `launchctl bootout` plus removal of the plist file.
+- `unregister`: `launchctl bootout` plus removal of the plist file and
+  the launcher script.
 - Agents run only while the user is logged in; collection gaps during
   logout are recorded as missing observations, matching the
   no-resident-service boundary.
