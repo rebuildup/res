@@ -361,11 +361,32 @@ fn render(ctx: &crate::commands::ContextData, decision: &Decision, now: i64) -> 
                 short_path(&e.path)
             ));
         }
-        lines.push(
-            "Details: run `res context` for live data | Guidance: resource-efficiency".to_string(),
-        );
+        lines.push(format!(
+            "Details: run `{}` for live data | Guidance: resource-efficiency",
+            detail_command(&decision.findings)
+        ));
     }
     lines.join("\n")
+}
+
+/// Pick the read command that best matches the notified findings so the
+/// footer points agents at problem-specific detail, not just the generic
+/// context summary.
+fn detail_command(findings: &[Finding]) -> &'static str {
+    const MAP: &[(&str, &str)] = &[
+        ("DISK_", "res disk"),
+        ("LARGE_", "res disk"),
+        ("SSH_", "res ssh"),
+        ("PORT_", "res ports"),
+        ("MEMORY_", "res memory"),
+        ("CPU_", "res cpu"),
+    ];
+    for (prefix, cmd) in MAP {
+        if findings.iter().any(|f| f.code.starts_with(prefix)) {
+            return cmd;
+        }
+    }
+    "res context"
 }
 
 /// Keep targets/paths identifiable but bounded (REQ-PLG-08).
@@ -658,6 +679,39 @@ mod tests {
         // resolution -> notify
         state.notified = BTreeMap::from([("DISK_LOW".to_string(), 2u8)]);
         assert!(decide(&[], &state, now + 1, &cfg, false).is_some());
+    }
+
+    #[test]
+    fn footer_points_to_problem_specific_command() {
+        assert_eq!(
+            detail_command(&[finding("DISK_CRITICAL", Severity::Critical)]),
+            "res disk"
+        );
+        assert_eq!(
+            detail_command(&[finding("LARGE_CACHE", Severity::Warning)]),
+            "res disk"
+        );
+        assert_eq!(
+            detail_command(&[finding("SSH_UNREACHABLE", Severity::Warning)]),
+            "res ssh"
+        );
+        assert_eq!(
+            detail_command(&[finding("PORT_IN_USE", Severity::Warning)]),
+            "res ports"
+        );
+        assert_eq!(
+            detail_command(&[finding("MEMORY_LOW", Severity::Warning)]),
+            "res memory"
+        );
+        assert_eq!(
+            detail_command(&[finding("CPU_SUSTAINED_HIGH", Severity::Warning)]),
+            "res cpu"
+        );
+        assert_eq!(
+            detail_command(&[finding("DATA_STALE", Severity::Warning)]),
+            "res context"
+        );
+        assert_eq!(detail_command(&[]), "res context");
     }
 
     #[test]
