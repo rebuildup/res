@@ -9,18 +9,12 @@ repository = "https://github.com/rebuildup/res"
 readme = "README.md"
 keywords = ["resources", "monitoring", "cli", "system", "agent"]
 categories = ["command-line-utilities", "development-tools"]
-exclude = [
-    "/.agents/**",
-    "/.github/**",
-    "/.tmp/**",
-    "/docs/**",
-    "/quality/**",
-    "/AGENTS.md",
-    "/CLAUDE.md",
-    "/CONTRIBUTING.md",
-    "/mise.toml",
-    "/rust-toolchain.toml",
-    "/skills-lock.json",
+include = [
+    "/src/**",
+    "/Cargo.toml",
+    "/Cargo.lock",
+    "/README.md",
+    "/LICENSE",
 ]
 
 [lib]
