@@ -44,8 +44,10 @@
      `CRATES_IO_PUBLISH=true` を設定すると、タグ push 時に
      `publish-crates` ジョブが OIDC で自動 publish する
      （`id-token: write` 権限、トークン不要）
-   - **現状**: trusted publisher 未設定のため `publish-crates` は skip
-     され、公開は手動 `cargo publish` で行う
+   - **現状**: `device-resource-utility v0.1.1` を crates.io に公開済み
+     （初回はローカル `cargo publish`）。trusted publisher は未設定の
+     ため `publish-crates` は skip され、公開は手動 `cargo publish`
+     で行う
 
 ## Install / update / uninstall
 

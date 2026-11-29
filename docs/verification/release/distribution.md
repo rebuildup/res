@@ -31,8 +31,13 @@ registration.
   on PATH; `res doctor` all checks ok; `res hook plain` emits the
   expected notification payload. The packaged CLI alone supports
   setup/doctor/Collector/Plugin.
-- Actual `cargo publish` and trusted-publisher configuration are pending
-  explicit approval; procedure in `docs/specs/distribution.md`.
+- Published to crates.io as `device-resource-utility v0.1.1`
+  (2026-11-29). Verified end-to-end: `cargo install
+  device-resource-utility` from the registry installs `res 0.1.1`.
+- v0.1.1 GitHub Release carries prebuilt binaries for windows-msvc,
+  linux-gnu, macOS aarch64/x86_64 + SHA256 (release.yml; the first run's
+  release job lacked a checkout and was completed manually from the same
+  artifacts — workflow fixed in c424281).
 
 Build requirement: Rust toolchain via `mise` (`rust-toolchain.toml`),
 MSRV `rust-version = "1.89"`, `cargo build --release` produces
