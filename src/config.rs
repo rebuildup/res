@@ -130,7 +130,10 @@ pub struct NotificationConfig {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct InventoryConfig {
-    #[serde(default)]
+    // Empty vecs must not serialize as `roots = []`: that key collides
+    // with the documented `[[inventory.roots]]` array-of-tables syntax
+    // (Issue #46).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub roots: Vec<InventoryRoot>,
 }
 
@@ -146,7 +149,7 @@ pub struct InventoryRoot {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SshConfig {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hosts: Vec<SshHost>,
 }
 
@@ -499,6 +502,27 @@ mod tests {
         let text = "schema_version = 1\n[[ssh.hosts]]\nhost = \"devbox\"\n";
         let cfg = Config::parse(text).unwrap();
         assert_eq!(cfg.ssh.hosts[0].probe_command, "true");
+    }
+
+    #[test]
+    fn serialized_config_accepts_documented_array_of_tables() {
+        // Issue #46: empty roots/hosts must not serialize as
+        // `roots = []`/`hosts = []`, which collides with the documented
+        // `[[inventory.roots]]`/`[[ssh.hosts]]` syntax on re-parse.
+        let cfg = Config::default();
+        let text = toml::to_string(&cfg).unwrap();
+        assert!(!text.contains("roots = []"));
+        assert!(!text.contains("hosts = []"));
+        let extended = format!(
+            "{text}\n[[inventory.roots]]\npath = \"~/projects\"\n\n\
+             [[ssh.hosts]]\nhost = \"devbox\"\n"
+        );
+        let reparsed = Config::parse(&extended).unwrap();
+        assert_eq!(
+            reparsed.inventory.roots[0].path,
+            PathBuf::from("~/projects")
+        );
+        assert_eq!(reparsed.ssh.hosts[0].host, "devbox");
     }
 
     #[test]
