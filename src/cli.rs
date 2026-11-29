@@ -140,8 +140,8 @@ pub struct CollectArgs {
 
 #[derive(Args)]
 pub struct HookArgs {
-    /// Runtime adapter: claude-code | plain.
-    #[arg(value_parser = ["claude-code", "plain"])]
+    /// Runtime adapter: claude-code | codex | plain.
+    #[arg(value_parser = ["claude-code", "codex", "plain"])]
     pub runtime: String,
 }
 

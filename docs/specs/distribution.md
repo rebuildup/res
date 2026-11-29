@@ -60,6 +60,23 @@
 - バイナリ直配置の場合も同じ: `res setup` → `res doctor` で導入確認
 - clone は通常利用の前提にしない。`cargo install --path .` は開発・検証用
 
+## Plugin distribution
+
+CLI とは別に、Agent Plugin パッケージを同一リポジトリから配布する
+（詳細は `docs/specs/plugin.md`「Plugin package distribution」）。
+
+| Runtime | Package | Install |
+| --- | --- | --- |
+| Claude Code | `plugins/res/`（Agent Plugins 1.0.0） | `claude plugin marketplace add rebuildup/res` → `claude plugin install res@rebuildup` |
+| Codex | 同上 + `hooks/hooks.json` bundled hooks | `codex plugin marketplace add rebuildup/res` → `codex plugin add res@rebuildup` |
+| Cursor | 同上（Agent Plugins 標準 plugin.json） | Cursor Marketplace 申請経路（要件は plugin.md 参照） |
+| OpenCode | `plugins/opencode/` | `opencode plugin add 'github:rebuildup/res#main::path:plugins/opencode'` |
+| pi | ルート `package.json` の `pi` マニフェスト | `pi install git:github.com/rebuildup/res` |
+
+Plugin は `res` CLI が PATH 上にあることを前提とし、観測・診断ロジックを
+重複実装しない。CLI 未導入時は各アダプターが fail-open で無害。
+Plugin の `plugin.json` version は CLI のリリースバージョンと一致させる。
+
 ## Post-install contract
 
 パッケージから導入した CLI だけで以下が成立すること（検証済み:

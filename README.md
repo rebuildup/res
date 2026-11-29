@@ -32,6 +32,29 @@ See `docs/specs/distribution.md` for the distribution contract and
 `docs/verification/release/distribution.md` for the
 install/update/uninstall/plugin/dotfiles policy.
 
+## Agent Plugin
+
+With `res` on PATH, install the agent plugin for your runtime:
+
+```text
+# Claude Code
+/plugin install res --marketplace rebuildup/res
+
+# Codex
+codex plugin marketplace add rebuildup/res
+codex plugin add res@rebuildup
+
+# OpenCode
+opencode plugin add 'github:rebuildup/res#main::path:plugins/opencode'
+
+# pi
+pi install git:github.com/rebuildup/res
+```
+
+The plugin injects stored resource findings as context; it contains no
+measurement logic and fails open when `res` is absent. Per-runtime
+details: `docs/specs/plugin.md`.
+
 ## Development
 
 ```bash

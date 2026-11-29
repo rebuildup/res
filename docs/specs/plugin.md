@@ -15,6 +15,7 @@ The hook never blocks or gates the runtime's own commands
 
 ```text
 res hook claude-code    # SessionStart/UserPromptSubmit-style hooks
+res hook codex          # Codex hooks (same hookSpecificOutput contract)
 res hook plain          # plain-text stdout fallback / testing
 ```
 
@@ -36,6 +37,7 @@ context-injection contract has been verified against the real product
 | Adapter | Events consumed | Output contract |
 | --- | --- | --- |
 | `claude-code` | `SessionStart`, `UserPromptSubmit`, other hook events | `{"hookSpecificOutput":{"hookEventName":<event>,"additionalContext":<text>}}` on stdout |
+| `codex` | `SessionStart`, `UserPromptSubmit` (Codex bundled plugin hooks) | identical to `claude-code` — Codex accepts the same `hookSpecificOutput`/`additionalContext` shape |
 | `plain` | any | the rendered text on stdout |
 
 `SessionStart` events always inject the short environment summary and
@@ -123,3 +125,71 @@ failing, or the CLI uninstalled.
 `notification.critical_renotify_minutes` in `config.toml`
 (`docs/specs/configuration.md`). Missing config falls back to defaults
 so a fresh machine still gets a working hook.
+
+## Plugin package distribution
+
+The repository ships an Agent Plugins 1.0.0 package at `plugins/res/`
+(`plugin.json` + `skills/` + `hooks/hooks.json`). The package contains
+no observation or diagnostic logic — bundled hooks only invoke `res
+hook` on `PATH`, and the `res` skill only documents CLI usage. The CLI
+(`cargo install device-resource-utility`) is a prerequisite; runtimes
+fail open when it is absent.
+
+### Marketplaces
+
+- `.claude-plugin/marketplace.json` (repo root): Claude Code marketplace.
+  Codex also reads this file as a legacy-compatible marketplace.
+- `.agents/plugins/marketplace.json`: Codex marketplace.
+
+Install paths:
+
+```text
+# Claude Code
+claude plugin marketplace add rebuildup/res
+claude plugin install res@rebuildup        # or /plugin install res@rebuildup
+
+# Codex
+codex plugin marketplace add rebuildup/res
+codex plugin add res@rebuildup             # hooks require one-time trust review in /hooks
+
+# OpenCode (git package with subdirectory selector)
+opencode plugin add 'github:rebuildup/res#main::path:plugins/opencode'
+
+# pi (git package; repo-root package.json carries the pi manifest)
+pi install git:github.com/rebuildup/res
+```
+
+### Runtime adapters outside the Agent Plugin package
+
+- `plugins/opencode/` — OpenCode server plugin (`@opencode/plugin`).
+  On the session `context` hook it spawns `res hook plain` and appends
+  the text to `event.system`. Fails open on missing binary, timeout
+  (5 s), or any error.
+- `plugins/pi/res-extension.ts` — pi extension. On `before_agent_start`
+  (user-message runs only) it spawns `res hook plain` and returns the
+  text as a session `message`. Fails open identically.
+- Root `package.json` exposes the pi manifest (`pi.extensions`,
+  `pi.skills` pointing at `plugins/res/skills`) so `pi install` from
+  git resolves both the extension and the skill.
+
+### Cursor
+
+`plugins/res/plugin.json` follows the Agent Plugins standard that
+Cursor consumes. Cursor-specific distribution is via the Cursor
+Marketplace (application/submission flow documented at
+docs.cursor.com); no Cursor-only adapter is shipped because the
+standard package is the portable surface.
+
+### Official marketplace submissions
+
+- Claude Code: submit the plugin to Anthropic's directory per
+  https://code.claude.com/docs/en/plugins/publish (marketplace entry
+  already validates via `claude plugin validate`).
+- Codex: plugins are discovered through marketplace repositories; the
+  `.agents/plugins/marketplace.json` entry is the submission surface.
+- Cursor: apply through the Cursor Marketplace program.
+- OpenCode / pi: no central official marketplace gate; git-sourced
+  packages are the canonical install path (pi additionally lists
+  `pi-package`-keyworded npm packages in its gallery — publishing the
+  root package to npm is a future option once an npm release process
+  exists).

@@ -1,0 +1,14 @@
+{
+  "name": "rebuildup",
+  "description": "rebuildup plugins",
+  "owner": {
+    "name": "rebuildup"
+  },
+  "plugins": [
+    {
+      "name": "res",
+      "source": "./plugins/res",
+      "description": "Device resource observations and agent notifications (res CLI required on PATH)."
+    }
+  ]
+}
