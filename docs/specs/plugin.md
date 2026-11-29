@@ -167,7 +167,10 @@ pi install git:github.com/rebuildup/res
   (5 s), or any error.
 - `plugins/pi/res-extension.ts` — pi extension. On `before_agent_start`
   (user-message runs only) it spawns `res hook plain` and returns the
-  text as a session `message`. Fails open identically.
+  chained `systemPrompt` with the text appended — system-prompt-level
+  injection is the channel proven effective in usability evaluation;
+  custom `message` injection was observed to be ignored. Fails open
+  identically.
 - Root `package.json` exposes the pi manifest (`pi.extensions`,
   `pi.skills` pointing at `plugins/res/skills`) so `pi install` from
   git resolves both the extension and the skill.
@@ -185,15 +188,19 @@ standard package is the portable surface.
 Every adapter must degrade silently when `res` is absent, broken, or
 uninstalled:
 
-- `res hook` itself always exits 0 and prints nothing on stdout for
-  internal failures (REQ-PLG-10).
+- `res hook` itself always exits 0. Internal failures produce no
+  stdout — with one deliberate exception: an unreadable/missing
+  observation DB yields a single bounded `unavailable` notification
+  (REQ-PLG-05), never a normal "all ok".
 - The OpenCode and pi adapters spawn `res hook plain` with a 5 s
   timeout; spawn errors, timeouts, and empty output all resolve to no
   injection.
 - Bundled `hooks/hooks.json` (Claude Code / Codex) invokes `res hook`
-  by name. When the binary is missing the runtime reports a hook
-  error and continues the session — hook failures never gate the
-  runtime's own commands.
+  by name. When the binary is missing the runtime reports a
+  non-blocking hook error per event and continues the session —
+  cosmetic stderr noise only; the development workflow is unchanged.
+  Hook commands cannot portably probe for the binary across cmd/sh,
+  so this noise is accepted over a shell-specific guard.
 - Plugin install never implies `res` is installed or configured;
   `res setup` (OS scheduler registration) is a separate explicit user
   operation. Adapters and skills must not run `res setup`/
@@ -207,7 +214,7 @@ marketplace entry is **not** an official listing:
 | Runtime | Self-hosted (done) | Official channel | State |
 | --- | --- | --- | --- |
 | Claude Code | `.claude-plugin/marketplace.json` in this repo | Anthropic plugin directory submission | pending — requirements: https://code.claude.com/docs/en/plugins/publish |
-| Codex | `.agents/plugins/marketplace.json` + legacy `.claude-plugin/` | Codex plugin directory / OpenAI curation | pending — marketplace repo is the submission surface |
+| Codex | `.agents/plugins/marketplace.json` + legacy `.claude-plugin/` | Codex plugin directory / OpenAI curation | **constrained** — plugins bundling lifecycle hooks may be ineligible for the official directory; self-hosted marketplace remains the distribution path unless OpenAI confirms hook support |
 | Cursor | Agent Plugins `plugin.json` (standard) | Cursor Marketplace application | pending — docs.cursor.com marketplace program |
 | OpenCode | git package `plugins/opencode/` | npm registry (`@rebuildup/res-opencode`) | pending — requires npm publish credentials |
 | pi | git package via root `package.json` `pi` manifest | npm registry `device-resource-utility` (name verified available) + pi gallery (`pi-package` keyword) | pending — requires `npm login`/token; package is publish-ready |

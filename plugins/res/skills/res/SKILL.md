@@ -14,12 +14,12 @@ description: Use when assessing device resource usage, disk pressure, CPU or mem
 
 ## Stored observations vs live commands
 
-All read commands return **stored** observations collected on a schedule — they are not live scans.
+All read commands return **stored** observations collected on a schedule — they are not live scans. Exception: on WSL, `res status`/`res context`/`res disk` also probe the Windows host's capacity at read time, and may surface a `HOST_CAPACITY_UNKNOWN` finding when that probe fails.
 
 - `res context` — compact summary of current findings and freshness. Cheapest first stop.
 - `res status` — overall status plus per-category freshness.
 - `res disk|cpu|memory|processes|ports|network|ssh` — category detail from stored observations.
-- `res refresh <category>` — explicitly trigger a new observation. Valid categories: `system`, `runtime`, `inventory`, `connectivity`, `all`. Category names are collector names, not finding kinds — e.g. disk findings are refreshed via `res refresh system` or `res refresh inventory`, never `res refresh disk`.
+- `res refresh <category>` — explicitly trigger a new observation. Valid categories: `system`, `runtime`, `inventory`, `connectivity`, `all`. Refresh targets are collector categories, not finding kinds or `res` subcommands: `res disk` reads volume data from `system` and artifact inventory from `inventory`, so refresh `system` for stale volume/free-space data and `inventory` for stale artifact data — never `res refresh disk`.
 - `res doctor` — installation and observation health check.
 
 Do not run `res setup` or `res uninstall` on your own initiative: they register/remove the OS scheduler and are user-level operations. If `res doctor` reports the scheduler missing, tell the user to run `res setup` rather than running it yourself.
