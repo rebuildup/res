@@ -100,13 +100,16 @@ timed out at 360 s.
 This surfaced a real usage boundary: **`res disk` inventory is
 roots-scoped by design; it cannot answer whole-drive breakdown
 questions.** Follow-up experiment: adding `~/AppData` as an
-`inventory.roots` entry exceeded even a 300 s deadline (AppData tree
-size) → `INVENTORY_INCOMPLETE` warning fired correctly (detection
-works), 0 entries stored. Config reverted. Conclusion: for
-whole-drive analysis agents need a dedicated analyzer (the successful
-run used `gdu`); `res` correctly provides volume/finding/artifact
-context but not recursive directory accounting. Recorded as a known
-scope boundary, not a defect — res is a monitor, not a disk analyzer.
+`inventory.roots` entry exceeded the default 60 s deadline →
+`INVENTORY_INCOMPLETE` warning fired correctly. With
+`deadline_seconds = 300` the scan stores partial results (50 entries)
+that **do** surface the real culprit — `ext4.vhdx` 158 GiB correctly
+classified `virtual-disk` and shown as the largest known artifact.
+The Windows host config keeps `~/Desktop` + `~/AppData` roots with a
+300 s inventory deadline (hourly cadence unchanged). Conclusion: for
+whole-drive breakdown agents still need a dedicated analyzer (the
+successful run used `gdu`); `res` provides volume/finding/artifact
+context including the dominant consumer once roots cover it.
 
 ### S3 — Real Claude Code session (ambient notification, unrelated task)
 
@@ -163,7 +166,7 @@ scope boundary, not a defect — res is a monitor, not a disk analyzer.
 | Item | Status | Reason |
 | --- | --- | --- |
 | Agent acts on notification | **Met on system-level channels** — imperative + problem-specific footer produced `res`-first behavior and the only deadline-completed run (S2b `sysdir`); post-fix product payload verified to trigger `res disk`/`res status` first (S2c) | Single-run samples per variant (MiniMax-M3); Claude Code channel assumed equivalent to system-prompt injection — not re-verified end-to-end due to OAuth expiry |
-| Whole-drive breakdown questions | **Scope boundary confirmed** | `res disk` covers configured `inventory.roots` only; `~/AppData` exceeds scan deadline → `INVENTORY_INCOMPLETE` (detection works). Agents must pair `res` context with a real analyzer (`gdu` worked) |
+| Whole-drive breakdown questions | **Partial — tuned on Windows host** | `res disk` covers configured `inventory.roots`; `~/AppData` + 300 s deadline yields partial-but-decisive data (vhdx culprit surfaced). Full recursive accounting remains out of scope — agents pair `res` with `gdu` etc. |
 | pi/other runtime native adapter | Out of scope | Only contracts verified on real machines are shipped; pi injection was eval scaffolding |
 | Codex runtime verification | Blocked | ChatGPT usage limit until 2026-11-30 (Windows); Mac Codex installed but contract unverified |
 | Claude Code non-interactive verification | Blocked | OAuth expired on Windows host during eval |
