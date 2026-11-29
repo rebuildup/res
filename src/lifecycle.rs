@@ -313,6 +313,13 @@ pub fn run_doctor(json: bool) -> AppResult<ExitCode> {
         failed_categories = states
             .iter()
             .filter(|s| s.last_outcome.map(|o| o.as_str()) == Some("failed"))
+            // Orphaned scopes (state rows for scope keys the current
+            // config can no longer emit) are not live failures.
+            .filter(|s| {
+                cfg_opt.as_ref().is_none_or(|c| {
+                    crate::collector::expected_scope_keys(c, s.category).contains(&s.scope_key)
+                })
+            })
             .map(|s| format!("{}:{}", s.category.as_str(), s.scope_key))
             .collect();
         failed_categories.sort();

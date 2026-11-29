@@ -13,6 +13,7 @@
 //!   `Db::commit_batch`;
 //! - collection counts do not depend on agent/query counts.
 
+use std::collections::HashSet;
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -21,7 +22,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 
 use crate::cli::CollectionCategory;
-use crate::config::Config;
+use crate::config::{Config, expanded_inventory_roots};
 use crate::output::{AppResult, Envelope, EnvironmentInfo, ExitCode, Failure};
 use crate::storage::{
     Category, Db, Observation, ObservationBatch, Outcome, StorageError, StorageResult,
@@ -30,6 +31,41 @@ use crate::storage::{
 /// Minimum interval between explicit `refresh` runs that actually measure.
 /// A successful observation younger than this is reused (`reused_fresh`).
 pub const MIN_REFRESH_INTERVAL_MS: i64 = 60_000;
+
+/// Scope keys the collectors can currently emit for `category` under `cfg`
+/// (spec §4: system/runtime always `local`; inventory one scope per
+/// expanded root; connectivity one per `ssh.hosts` entry; empty
+/// roots/hosts collapse to `local`). `collection_state` rows outside this
+/// set are orphaned — e.g. the `local` rows left behind after roots or
+/// hosts were configured — and must not drive freshness or findings.
+pub fn expected_scope_keys(cfg: &Config, category: Category) -> HashSet<String> {
+    let local = || HashSet::from(["local".to_string()]);
+    match category {
+        Category::System | Category::Runtime => local(),
+        Category::Inventory => {
+            let roots = expanded_inventory_roots(cfg);
+            if roots.is_empty() {
+                local()
+            } else {
+                roots
+                    .iter()
+                    .map(|(p, _)| p.to_string_lossy().into_owned())
+                    .collect()
+            }
+        }
+        Category::Connectivity => {
+            let mut seen = HashSet::new();
+            let hosts: HashSet<String> = cfg
+                .ssh
+                .hosts
+                .iter()
+                .map(|h| h.host.clone())
+                .filter(|h| seen.insert(h.clone()))
+                .collect();
+            if hosts.is_empty() { local() } else { hosts }
+        }
+    }
+}
 
 /// How a collection run was triggered.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -681,5 +717,44 @@ mod tests {
             |_, _| panic!("must not observe"),
         );
         assert_eq!(outcome.action, Action::SkippedNotDue);
+    }
+
+    #[test]
+    fn expected_scope_keys_follow_configured_scopes() {
+        let local = || HashSet::from(["local".to_string()]);
+        let mut cfg = Config::default();
+        for cat in [
+            Category::System,
+            Category::Runtime,
+            Category::Inventory,
+            Category::Connectivity,
+        ] {
+            assert_eq!(expected_scope_keys(&cfg, cat), local());
+        }
+
+        cfg.inventory.roots.push(crate::config::InventoryRoot {
+            path: PathBuf::from("/data/scans/a"),
+            label: None,
+        });
+        cfg.ssh.hosts.push(crate::config::SshHost {
+            host: "device-a".to_string(),
+            probe_command: "true".to_string(),
+        });
+        cfg.ssh.hosts.push(crate::config::SshHost {
+            host: "device-a".to_string(),
+            probe_command: "true".to_string(),
+        });
+
+        assert_eq!(
+            expected_scope_keys(&cfg, Category::Inventory),
+            HashSet::from(["/data/scans/a".to_string()])
+        );
+        // Duplicate host aliases collapse to one scope, matching the
+        // connectivity collector's dedup.
+        assert_eq!(
+            expected_scope_keys(&cfg, Category::Connectivity),
+            HashSet::from(["device-a".to_string()])
+        );
+        assert_eq!(expected_scope_keys(&cfg, Category::System), local());
     }
 }
