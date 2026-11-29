@@ -15,10 +15,10 @@ into one document.
 
 ## Status
 
-- `input/` — awaiting upload of the two source documents (product concept /
-  technical spec / implementation plan, third revision; third-party review,
-  READY WITH CHANGES, 9 findings). See `input/README.md`.
-- `spec.md`, `review/`, `traceability.md` — pending until inputs land.
+- `input/` — the two source documents are committed on this branch; provenance is recorded in [input/README.md](input/README.md).
+- `spec.md` — canonical requirement set (`REQ-*`) after third-party review disposition.
+- `review/` — per-finding disposition records for all 9 review findings.
+- `traceability.md` — `REQ-*` → design → contract → acceptance → Issue mapping (Issues #6–#19, registered under Issue #3).
 
 Product definition and non-goals are fixed by the input materials and must be
 preserved verbatim in intent; scope expansion into execution wrappers,

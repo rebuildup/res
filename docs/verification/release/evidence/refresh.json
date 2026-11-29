@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "environment": {
+    "device_id": "4bd34385-fd9e-425e-b7db-0054dfaea027",
+    "environment_id": "4e2d71dd-9533-4d00-a96e-24b230dea614",
+    "host_environment_id": "4e0aa12e-76cc-400f-bbc4-02aa2106d7d4",
+    "hostname": "UUU",
+    "platform": "windows",
+    "architecture": "x86_64"
+  },
+  "generated_at": "2026-11-28T21:44:14.236556500+00:00",
+  "data": {
+    "failsafe_active": false,
+    "maintenance": [
+      "retention removed 2 rows"
+    ],
+    "results": [
+      {
+        "action": "executed",
+        "category": "system",
+        "error": null,
+        "observation_id": "59886592-ad40-4127-b34e-ecda6935a787"
+      }
+    ]
+  },
+  "findings": [],
+  "issues": []
+}

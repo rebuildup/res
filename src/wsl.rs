@@ -1,0 +1,402 @@
+//! Windows/WSL interop (spec §4.7, REQ-WSL-01..05).
+//!
+//! Contract: `docs/specs/wsl-interop.md`.
+//!
+//! - WSL and Windows keep separate SQLite databases by construction
+//!   (`paths::resolve_dirs`); this module never opens the other side's
+//!   DB and never triggers measurement there (REQ-WSL-01/02/04).
+//! - When running under WSL, host capacity is referenced on demand by
+//!   invoking the Windows-side `res.exe disk --json` (a pure read on
+//!   the Windows side) under an independent short deadline. Missing,
+//!   timed-out, or failing `res.exe` yields `HOST_CAPACITY_UNKNOWN`
+//!   while local state stays fully usable (REQ-WSL-02, AT-17).
+//! - The WSL virtual disk's physical backing volume is resolved from
+//!   the real VHDX location (registry `Lxss\BasePath`), never from a
+//!   fixed drive assumption; unresolvable placement is reported
+//!   explicitly (REQ-WSL-03).
+//! - Nothing here starts a stopped WSL instance from Windows; downtime
+//!   is simply an observation gap (REQ-WSL-05).
+
+use std::io;
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
+
+/// Independent deadline for each Windows-side interop call (REQ-WSL-02).
+pub const HOST_QUERY_TIMEOUT: Duration = Duration::from_millis(1000);
+
+/// One Windows volume as reported by `res.exe disk --json`.
+#[derive(Clone, Debug)]
+pub struct WinVolume {
+    pub mount_point: String,
+    pub fs_type: Option<String>,
+    pub total_bytes: Option<i64>,
+    pub available_bytes: Option<i64>,
+    pub used_bytes: Option<i64>,
+    /// Observation time recorded by the Windows side — kept separate
+    /// from any WSL-side timestamps (REQ-WSL-04).
+    pub observed_at: Option<i64>,
+}
+
+/// VHDX backing-volume correlation (REQ-WSL-03).
+#[derive(Clone, Debug, Default)]
+pub struct VhdxCorrelation {
+    /// Registered distro base path containing `ext4.vhdx`, if found.
+    pub base_path: Option<String>,
+    /// Windows volume mount point backing `base_path` (e.g. `D:\`).
+    pub backing_mount_point: Option<String>,
+    /// `true` only when base path, drive, and volume all resolved.
+    pub correlated: bool,
+    /// Why correlation is incomplete, when it is.
+    pub reason: Option<String>,
+}
+
+/// Result of one host-capacity reference attempt.
+#[derive(Clone, Debug)]
+pub enum HostCapacity {
+    /// Not running under WSL; no host reference applies.
+    NotApplicable,
+    /// `res.exe` missing, timed out, errored, or returned unusable data.
+    Unavailable { reason: String },
+    /// Windows volumes retrieved; VHDX correlation may still be partial.
+    Volumes {
+        volumes: Vec<WinVolume>,
+        vhdx: VhdxCorrelation,
+    },
+}
+
+impl HostCapacity {
+    /// Whether physical host capacity for the WSL disk is fully known.
+    pub fn fully_known(&self) -> bool {
+        matches!(
+            self,
+            HostCapacity::Volumes { vhdx, .. } if vhdx.correlated
+        )
+    }
+
+    /// Reason host capacity is not fully known, for diagnostics.
+    pub fn unknown_reason(&self) -> Option<String> {
+        match self {
+            HostCapacity::NotApplicable => None,
+            HostCapacity::Unavailable { reason } => Some(reason.clone()),
+            HostCapacity::Volumes { vhdx, .. } => {
+                if vhdx.correlated {
+                    None
+                } else {
+                    Some(
+                        vhdx.reason
+                            .clone()
+                            .unwrap_or_else(|| "vhdx placement unknown".to_string()),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/// Run `program args...` with stdout/stderr captured and a hard deadline.
+/// Returns `(exit_code, stdout, stderr, timed_out)`; `timed_out` means
+/// the process was killed at the deadline.
+fn run_deadline(
+    program: &str,
+    args: &[&str],
+    timeout: Duration,
+) -> io::Result<(Option<i32>, String, String, bool)> {
+    let mut cmd = Command::new(program);
+    cmd.args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd.spawn()?;
+    let deadline = Instant::now() + timeout;
+    let mut timed_out = false;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    timed_out = true;
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(15));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(e);
+            }
+        }
+    }
+    let out: Output = child.wait_with_output()?;
+    Ok((
+        out.status.code(),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+        timed_out,
+    ))
+}
+
+fn exe_name() -> String {
+    std::env::var("RES_WINDOWS_EXE").unwrap_or_else(|_| "res.exe".to_string())
+}
+
+/// Parse `res.exe disk --json` stdout into Windows volumes.
+fn parse_disk_json(stdout: &str) -> Option<Vec<WinVolume>> {
+    let v: serde_json::Value = serde_json::from_str(stdout).ok()?;
+    let arr = v.get("data")?.get("volumes")?.as_array()?;
+    let mut out = Vec::new();
+    for item in arr {
+        let s = |k: &str| item.get(k).and_then(|x| x.as_str()).map(str::to_string);
+        let n = |k: &str| item.get(k).and_then(|x| x.as_i64());
+        out.push(WinVolume {
+            mount_point: s("mount_point")?,
+            fs_type: s("fs_type"),
+            total_bytes: n("total_bytes"),
+            available_bytes: n("available_bytes"),
+            used_bytes: n("used_bytes"),
+            observed_at: n("observed_at"),
+        });
+    }
+    Some(out)
+}
+
+/// Parse `reg.exe query ... Lxss /s` output into (distro, base_path)
+/// pairs. Values may contain spaces; `splitn` keeps them intact.
+fn parse_lxss_registry(stdout: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut distro: Option<String> = None;
+    let mut base: Option<String> = None;
+    let flush = |distro: &mut Option<String>,
+                 base: &mut Option<String>,
+                 out: &mut Vec<(String, String)>| {
+        if let (Some(d), Some(b)) = (distro.take(), base.take()) {
+            out.push((d, b));
+        } else {
+            *distro = None;
+            *base = None;
+        }
+    };
+    for line in stdout.lines() {
+        if line.starts_with("HKEY_") {
+            flush(&mut distro, &mut base, &mut out);
+            continue;
+        }
+        let mut parts = line.split_whitespace();
+        let (Some(name), Some(kind)) = (parts.next(), parts.next()) else {
+            continue;
+        };
+        if kind != "REG_SZ" {
+            continue;
+        }
+        let value = parts.collect::<Vec<_>>().join(" ");
+        if name.eq_ignore_ascii_case("DistributionName") {
+            distro = Some(value);
+        } else if name.eq_ignore_ascii_case("BasePath") {
+            base = Some(value);
+        }
+    }
+    flush(&mut distro, &mut base, &mut out);
+    out
+}
+
+/// Match a Windows base path like `C:\Users\...` to a reported volume.
+fn backing_volume<'a>(base_path: &str, volumes: &'a [WinVolume]) -> Option<&'a WinVolume> {
+    // Drive-letter prefix only — never assume C: (REQ-WSL-03).
+    let drive = base_path.get(..2)?.trim_end_matches(':');
+    if drive.len() != 1 || !drive.chars().next()?.is_ascii_alphabetic() {
+        return None;
+    }
+    let want = format!("{drive}:");
+    volumes.iter().find(|v| {
+        v.mount_point
+            .trim_end_matches('\\')
+            .eq_ignore_ascii_case(&want)
+    })
+}
+
+/// Resolve the VHDX base path for this WSL distro via `reg.exe`.
+fn vhdx_base_path() -> Result<String, String> {
+    let distro = std::env::var("WSL_DISTRO_NAME").ok();
+    let (code, stdout, stderr, timed_out) = run_deadline(
+        "reg.exe",
+        &[
+            "query",
+            r"HKCU\Software\Microsoft\Windows\CurrentVersion\Lxss",
+            "/s",
+        ],
+        HOST_QUERY_TIMEOUT,
+    )
+    .map_err(|e| format!("reg.exe failed: {e}"))?;
+    if timed_out {
+        return Err("reg.exe timed out".to_string());
+    }
+    if code != Some(0) {
+        return Err(format!(
+            "reg.exe exited {:?}: {}",
+            code,
+            stderr.trim().chars().take(120).collect::<String>()
+        ));
+    }
+    let entries = parse_lxss_registry(&stdout);
+    let picked = match &distro {
+        Some(name) => entries
+            .iter()
+            .find(|(d, _)| d.eq_ignore_ascii_case(name))
+            .or_else(|| entries.first()),
+        None => {
+            if entries.len() == 1 {
+                entries.first()
+            } else {
+                None
+            }
+        }
+    };
+    picked
+        .map(|(_, b)| b.clone())
+        .ok_or_else(|| "no matching Lxss distro registration".to_string())
+}
+
+/// Reference the Windows host's stored state from inside WSL.
+/// Never measures anything on the Windows side (REQ-WSL-02/04).
+pub fn query_host_capacity() -> HostCapacity {
+    if !crate::paths::is_wsl() {
+        return HostCapacity::NotApplicable;
+    }
+    let exe = exe_name();
+    let (code, stdout, stderr, timed_out) =
+        match run_deadline(&exe, &["disk", "--json"], HOST_QUERY_TIMEOUT) {
+            Ok(r) => r,
+            Err(e) => {
+                return HostCapacity::Unavailable {
+                    reason: format!("{exe} not runnable: {e}"),
+                };
+            }
+        };
+    if timed_out {
+        return HostCapacity::Unavailable {
+            reason: format!("{exe} timed out after {}ms", HOST_QUERY_TIMEOUT.as_millis()),
+        };
+    }
+    if code != Some(0) {
+        return HostCapacity::Unavailable {
+            reason: format!(
+                "{exe} exited {:?}: {}",
+                code,
+                stderr.trim().chars().take(120).collect::<String>()
+            ),
+        };
+    }
+    let Some(volumes) = parse_disk_json(&stdout) else {
+        return HostCapacity::Unavailable {
+            reason: format!("{exe} returned unparseable output"),
+        };
+    };
+
+    // VHDX placement -> physical backing volume (REQ-WSL-03).
+    let mut vhdx = VhdxCorrelation::default();
+    match vhdx_base_path() {
+        Ok(base) => {
+            vhdx.base_path = Some(base.clone());
+            match backing_volume(&base, &volumes) {
+                Some(v) => {
+                    vhdx.backing_mount_point = Some(v.mount_point.clone());
+                    vhdx.correlated = true;
+                }
+                None => {
+                    vhdx.reason = Some(format!(
+                        "no reported volume backs {}",
+                        base.get(..2).unwrap_or("?")
+                    ));
+                }
+            }
+        }
+        Err(e) => vhdx.reason = Some(e),
+    }
+
+    HostCapacity::Volumes { volumes, vhdx }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_disk_json_volumes() {
+        let json = r#"{"schema_version":1,"data":{"volumes":[
+            {"volume_key":"C:\\","mount_point":"C:\\","fs_type":"NTFS",
+             "total_bytes":100,"available_bytes":40,"used_bytes":60,
+             "observed_at":123}]}}"#;
+        let vols = parse_disk_json(json).unwrap();
+        assert_eq!(vols.len(), 1);
+        assert_eq!(vols[0].mount_point, "C:\\");
+        assert_eq!(vols[0].available_bytes, Some(40));
+        assert_eq!(vols[0].observed_at, Some(123));
+    }
+
+    #[test]
+    fn rejects_non_envelope_json() {
+        assert!(parse_disk_json("not json").is_none());
+        assert!(parse_disk_json(r#"{"data":{}}"#).is_none());
+    }
+
+    #[test]
+    fn parses_lxss_registry_blocks() {
+        let text = "\
+HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Lxss\\{a}
+    DistributionName    REG_SZ    Ubuntu
+    BasePath    REG_SZ    C:\\Users\\me\\AppData\\Local\\Packages\\X\\LocalState
+    Flags    REG_DWORD    0xf
+HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Lxss\\{b}
+    DistributionName    REG_SZ    Debian
+    BasePath    REG_SZ    D:\\wsl\\debian
+";
+        let entries = parse_lxss_registry(text);
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].0, "Ubuntu");
+        assert!(entries[0].1.contains("LocalState"));
+        assert_eq!(entries[1].1, "D:\\wsl\\debian");
+    }
+
+    #[test]
+    fn backing_volume_uses_actual_drive() {
+        let vols = vec![
+            WinVolume {
+                mount_point: "C:\\".into(),
+                fs_type: None,
+                total_bytes: None,
+                available_bytes: Some(1),
+                used_bytes: None,
+                observed_at: None,
+            },
+            WinVolume {
+                mount_point: "D:\\".into(),
+                fs_type: None,
+                total_bytes: None,
+                available_bytes: Some(2),
+                used_bytes: None,
+                observed_at: None,
+            },
+        ];
+        assert_eq!(
+            backing_volume("D:\\wsl\\debian", &vols)
+                .unwrap()
+                .mount_point,
+            "D:\\"
+        );
+        assert!(backing_volume("E:\\nope", &vols).is_none());
+        assert!(backing_volume("relative/path", &vols).is_none());
+    }
+
+    #[test]
+    fn unknown_reason_covers_all_unavailable_cases() {
+        assert_eq!(
+            HostCapacity::Unavailable { reason: "x".into() }
+                .unknown_reason()
+                .as_deref(),
+            Some("x")
+        );
+        assert!(!HostCapacity::NotApplicable.fully_known());
+        assert!(HostCapacity::NotApplicable.unknown_reason().is_none());
+    }
+}

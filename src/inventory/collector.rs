@@ -1,0 +1,544 @@
+//! Inventory Collector: configured development-directory capacity
+//! observation (spec §4.5).
+//!
+//! Contract: `docs/specs/inventory-collector.md` (REQ-INV-01..07,
+//! REQ-COL-02). One observation batch per configured `[[inventory.roots]]`
+//! entry (`scope_key` = expanded root path). Scanning happens outside
+//! any DB transaction; each batch commits through the collector
+//! framework's `commit_batch`. Partial scans (deadline, unreadable
+//! entries) are recorded as `partial` outcomes with scan counters —
+//! never published as a complete inventory (REQ-INV-05, AT-12).
+
+use std::collections::HashSet;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+use super::scan::{self, ScanOutcome};
+use crate::collector::{ObserveContext, ObserveError};
+use crate::config::expanded_inventory_roots;
+use crate::storage::{
+    Category, Db, InventoryEntry, Observation, ObservationBatch, Outcome, Sample,
+};
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+fn push_sample(
+    samples: &mut Vec<Sample>,
+    metric: &str,
+    resource: &str,
+    value: Option<f64>,
+    unit: &str,
+    observed_at: i64,
+) {
+    samples.push(Sample {
+        metric: metric.to_string(),
+        resource_key: resource.to_string(),
+        observed_at,
+        value,
+        unit: Some(unit.to_string()),
+        quality: Some("exact".to_string()),
+    });
+}
+
+fn sat_i64(v: u64) -> i64 {
+    v.min(i64::MAX as u64) as i64
+}
+
+/// Select up to `limit` candidates by apparent size (desc, path asc for
+/// determinism) and build storage rows. Classification is deterministic
+/// (REQ-INV-04); `"other"` directories that are git worktree roots are
+/// upgraded via a bounded `.git` existence check.
+fn select_entries(
+    outcome: &ScanOutcome,
+    root_key: &str,
+    limit: usize,
+) -> (Vec<InventoryEntry>, u64) {
+    let mut cands: Vec<&scan::Candidate> = outcome.candidates.iter().collect();
+    cands.sort_by(|a, b| {
+        b.info
+            .apparent_bytes
+            .cmp(&a.info.apparent_bytes)
+            .then(a.path.cmp(&b.path))
+    });
+    let omitted = cands.len().saturating_sub(limit) as u64;
+    let entries = cands
+        .into_iter()
+        .take(limit)
+        .map(|c| InventoryEntry {
+            root_key: root_key.to_string(),
+            path: c.path.to_string_lossy().into_owned(),
+            category: crate::inventory::classify_git_aware(&c.path, c.is_dir).to_string(),
+            apparent_bytes: Some(sat_i64(c.info.apparent_bytes)),
+            allocated_bytes: c.info.allocated_bytes.map(sat_i64),
+            // Physical allocation measured => exact; apparent-only => estimate.
+            size_quality: Some(
+                if c.info.allocated_bytes.is_some() {
+                    "exact"
+                } else {
+                    "estimated"
+                }
+                .to_string(),
+            ),
+            last_modified_at: c.info.last_modified_at,
+        })
+        .collect();
+    (entries, omitted)
+}
+
+/// Scan-counter samples shared by every per-root batch (REQ-INV-02:
+/// measurement method, precision, and scan completeness are mandatory
+/// outputs).
+fn scan_samples(
+    samples: &mut Vec<Sample>,
+    root_key: &str,
+    outcome: Option<&ScanOutcome>,
+    stored: u64,
+    omitted: u64,
+    observed_at: i64,
+) {
+    let (complete, dirs, entries, errors, boundaries, timed_out, root_app, root_alloc) =
+        match outcome {
+            Some(o) => (
+                o.stats.complete(),
+                o.stats.dirs_seen,
+                o.stats.entries_seen,
+                o.stats.errors,
+                o.stats.fs_boundaries,
+                o.stats.timed_out,
+                Some(o.root_total.apparent_bytes),
+                o.root_total.allocated_bytes,
+            ),
+            None => (false, 0, 0, 0, 0, false, None, None),
+        };
+    push_sample(
+        samples,
+        "inventory.scan.complete",
+        root_key,
+        Some(if complete { 1.0 } else { 0.0 }),
+        "flag",
+        observed_at,
+    );
+    push_sample(
+        samples,
+        "inventory.scan.entries_seen",
+        root_key,
+        Some(entries as f64),
+        "count",
+        observed_at,
+    );
+    push_sample(
+        samples,
+        "inventory.scan.dirs_seen",
+        root_key,
+        Some(dirs as f64),
+        "count",
+        observed_at,
+    );
+    push_sample(
+        samples,
+        "inventory.scan.errors",
+        root_key,
+        Some(errors as f64),
+        "count",
+        observed_at,
+    );
+    push_sample(
+        samples,
+        "inventory.scan.fs_boundaries",
+        root_key,
+        Some(boundaries as f64),
+        "count",
+        observed_at,
+    );
+    push_sample(
+        samples,
+        "inventory.scan.timed_out",
+        root_key,
+        Some(if timed_out { 1.0 } else { 0.0 }),
+        "flag",
+        observed_at,
+    );
+    push_sample(
+        samples,
+        "inventory.entries.stored",
+        root_key,
+        Some(stored as f64),
+        "count",
+        observed_at,
+    );
+    push_sample(
+        samples,
+        "inventory.entries.omitted",
+        root_key,
+        Some(omitted as f64),
+        "count",
+        observed_at,
+    );
+    push_sample(
+        samples,
+        "inventory.root.apparent_bytes",
+        root_key,
+        root_app.map(|v| v as f64),
+        "bytes",
+        observed_at,
+    );
+    push_sample(
+        samples,
+        "inventory.root.allocated_bytes",
+        root_key,
+        root_alloc.map(|v| v as f64),
+        "bytes",
+        observed_at,
+    );
+}
+
+fn batch_for(
+    root_key: &str,
+    started_at: i64,
+    finished_at: i64,
+    outcome: Outcome,
+    error_code: Option<&str>,
+    inventory: Vec<InventoryEntry>,
+    samples: Vec<Sample>,
+) -> ObservationBatch {
+    ObservationBatch {
+        observation: Observation {
+            observation_id: uuid::Uuid::new_v4().to_string(),
+            category: Category::Inventory,
+            scope_key: root_key.to_string(),
+            started_at,
+            finished_at,
+            outcome,
+            error_code: error_code.map(str::to_string),
+            duration_ms: finished_at - started_at,
+        },
+        samples,
+        inventory,
+        ..Default::default()
+    }
+}
+
+/// `Collector::observe` implementation for the `inventory` category.
+pub fn observe_inventory(
+    ctx: &ObserveContext<'_>,
+    _db: &Db,
+) -> Result<Vec<ObservationBatch>, ObserveError> {
+    let started = now_ms();
+    let roots = expanded_inventory_roots(ctx.config);
+
+    // No configured roots is a valid empty state, not a failure: report
+    // one success batch so scheduled runs do not raise COLLECTION_FAILED.
+    if roots.is_empty() {
+        let finished = now_ms();
+        let mut samples = Vec::new();
+        push_sample(
+            &mut samples,
+            "inventory.roots.configured",
+            "local",
+            Some(0.0),
+            "count",
+            finished,
+        );
+        return Ok(vec![batch_for(
+            "local",
+            started,
+            finished,
+            Outcome::Success,
+            None,
+            Vec::new(),
+            samples,
+        )]);
+    }
+
+    let mut batches = Vec::new();
+    let mut remaining = crate::inventory::MAX_ENTRIES_TOTAL;
+    let mut seen_canonical: HashSet<std::path::PathBuf> = HashSet::new();
+
+    for (path, _label) in &roots {
+        // root_key is the expanded path: stable across runs and unique
+        // per configured root (REQ-CFG-02 scope separation).
+        let root_key = path.to_string_lossy().into_owned();
+
+        // Same-root dedup (REQ-INV-05): canonicalize when possible.
+        let canon = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
+        if !seen_canonical.insert(canon) {
+            continue;
+        }
+
+        let finished = now_ms();
+
+        // Global entry budget exhausted: record an honest partial batch
+        // without scanning (REQ-INV-02 storage caps).
+        if remaining == 0 {
+            let mut samples = Vec::new();
+            scan_samples(&mut samples, &root_key, None, 0, 0, finished);
+            batches.push(batch_for(
+                &root_key,
+                started,
+                finished,
+                Outcome::Partial,
+                Some("entry_budget_exhausted"),
+                Vec::new(),
+                samples,
+            ));
+            continue;
+        }
+
+        // Past the shared deadline: no further IO, honest partial record.
+        if Instant::now() >= ctx.deadline {
+            let mut samples = Vec::new();
+            scan_samples(&mut samples, &root_key, None, 0, 0, finished);
+            batches.push(batch_for(
+                &root_key,
+                started,
+                finished,
+                Outcome::Partial,
+                Some("deadline_exhausted"),
+                Vec::new(),
+                samples,
+            ));
+            continue;
+        }
+
+        // Root must be an existing directory.
+        let root_ok = std::fs::symlink_metadata(path)
+            .map(|m| m.is_dir())
+            .unwrap_or(false);
+        if !root_ok {
+            let mut samples = Vec::new();
+            scan_samples(&mut samples, &root_key, None, 0, 0, finished);
+            batches.push(batch_for(
+                &root_key,
+                started,
+                finished,
+                Outcome::Failed,
+                Some("inventory_root_unavailable"),
+                Vec::new(),
+                samples,
+            ));
+            continue;
+        }
+
+        let outcome = scan::scan_root(path, ctx.deadline);
+        let finished = now_ms();
+
+        match outcome {
+            Err(_) => {
+                let mut samples = Vec::new();
+                scan_samples(&mut samples, &root_key, None, 0, 0, finished);
+                batches.push(batch_for(
+                    &root_key,
+                    started,
+                    finished,
+                    Outcome::Failed,
+                    Some("inventory_scan_error"),
+                    Vec::new(),
+                    samples,
+                ));
+            }
+            Ok(scan_out) => {
+                let limit = crate::inventory::TOP_PER_ROOT.min(remaining);
+                let (entries, omitted) = select_entries(&scan_out, &root_key, limit);
+                remaining = remaining.saturating_sub(entries.len());
+
+                let mut samples = Vec::new();
+                scan_samples(
+                    &mut samples,
+                    &root_key,
+                    Some(&scan_out),
+                    entries.len() as u64,
+                    omitted,
+                    finished,
+                );
+
+                let complete = scan_out.stats.complete();
+                batches.push(batch_for(
+                    &root_key,
+                    started,
+                    finished,
+                    if complete {
+                        Outcome::Success
+                    } else {
+                        Outcome::Partial
+                    },
+                    if complete {
+                        None
+                    } else if scan_out.stats.timed_out {
+                        Some("deadline_exceeded")
+                    } else {
+                        Some("scan_incomplete")
+                    },
+                    entries,
+                    samples,
+                ));
+            }
+        }
+    }
+
+    if batches.is_empty() {
+        // All roots were canonical duplicates of earlier ones — nothing
+        // new to record; treat as a no-op success via the empty-roots
+        // shape is wrong here, so report a minimal local batch instead.
+        let finished = now_ms();
+        let mut samples = Vec::new();
+        push_sample(
+            &mut samples,
+            "inventory.roots.configured",
+            "local",
+            Some(roots.len() as f64),
+            "count",
+            finished,
+        );
+        return Ok(vec![batch_for(
+            "local",
+            started,
+            finished,
+            Outcome::Success,
+            None,
+            Vec::new(),
+            samples,
+        )]);
+    }
+
+    // Deadline pressure on the whole run is already reflected per-root.
+    Ok(batches)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::collector::ObserveContext;
+    use crate::config::{Config, InventoryConfig, InventoryRoot};
+    use std::path::PathBuf;
+
+    fn tmpdir() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "res-inv-col-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn db() -> Db {
+        Db::open_writer(&tmpdir().join("t.sqlite3")).unwrap()
+    }
+
+    fn ctx_for(cfg: &Config, deadline_secs: u64) -> ObserveContext<'_> {
+        ObserveContext {
+            deadline: Instant::now() + std::time::Duration::from_secs(deadline_secs),
+            started_at_ms: now_ms(),
+            config: cfg,
+            trigger: crate::collector::Trigger::Manual,
+        }
+    }
+
+    fn cfg_with_roots(roots: Vec<InventoryRoot>) -> Config {
+        Config {
+            inventory: InventoryConfig { roots },
+            ..Config::default()
+        }
+    }
+
+    #[test]
+    fn observes_configured_root_with_classified_entries() {
+        let root = tmpdir();
+        let target = root.join("proj").join("target");
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::write(target.join("big.bin"), vec![0u8; 8192]).unwrap();
+
+        let cfg = cfg_with_roots(vec![InventoryRoot {
+            path: root.clone(),
+            label: None,
+        }]);
+        let ctx = ctx_for(&cfg, 30);
+        let batches = observe_inventory(&ctx, &db()).unwrap();
+        assert_eq!(batches.len(), 1);
+        let b = &batches[0];
+        assert_eq!(b.observation.category, Category::Inventory);
+        assert_eq!(b.observation.scope_key, root.to_string_lossy().as_ref());
+        assert_eq!(b.observation.outcome, Outcome::Success);
+        let entry = b
+            .inventory
+            .iter()
+            .find(|e| e.path.ends_with("target"))
+            .expect("target entry");
+        assert_eq!(entry.category, "rust-build-artifact");
+        assert!(entry.apparent_bytes.unwrap() >= 8192);
+        assert!(
+            b.samples
+                .iter()
+                .any(|s| s.metric == "inventory.scan.complete" && s.value == Some(1.0))
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn missing_root_records_failed_batch() {
+        let cfg = cfg_with_roots(vec![InventoryRoot {
+            path: PathBuf::from("/definitely/missing/res-root"),
+            label: None,
+        }]);
+        let ctx = ctx_for(&cfg, 30);
+        let batches = observe_inventory(&ctx, &db()).unwrap();
+        assert_eq!(batches.len(), 1);
+        assert_eq!(batches[0].observation.outcome, Outcome::Failed);
+        assert_eq!(
+            batches[0].observation.error_code.as_deref(),
+            Some("inventory_root_unavailable")
+        );
+    }
+
+    #[test]
+    fn duplicate_roots_scan_once() {
+        let root = tmpdir();
+        let cfg = cfg_with_roots(vec![
+            InventoryRoot {
+                path: root.clone(),
+                label: None,
+            },
+            InventoryRoot {
+                path: root.clone(),
+                label: Some("dup".to_string()),
+            },
+        ]);
+        let ctx = ctx_for(&cfg, 30);
+        let batches = observe_inventory(&ctx, &db()).unwrap();
+        assert_eq!(batches.len(), 1);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn no_roots_is_success_not_failure() {
+        let cfg = Config::default();
+        let ctx = ctx_for(&cfg, 30);
+        let batches = observe_inventory(&ctx, &db()).unwrap();
+        assert_eq!(batches.len(), 1);
+        assert_eq!(batches[0].observation.outcome, Outcome::Success);
+        assert_eq!(batches[0].observation.scope_key, "local");
+    }
+
+    #[test]
+    fn past_deadline_marks_partial_without_io() {
+        let root = tmpdir();
+        let cfg = cfg_with_roots(vec![InventoryRoot {
+            path: root.clone(),
+            label: None,
+        }]);
+        let mut ctx = ctx_for(&cfg, 30);
+        ctx.deadline = Instant::now() - std::time::Duration::from_secs(1);
+        let batches = observe_inventory(&ctx, &db()).unwrap();
+        assert_eq!(batches.len(), 1);
+        assert_eq!(batches[0].observation.outcome, Outcome::Partial);
+        assert_eq!(
+            batches[0].observation.error_code.as_deref(),
+            Some("deadline_exhausted")
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+}

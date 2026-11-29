@@ -1,0 +1,4 @@
+res uninstall
+  scheduler: task 'res-collect' deleted
+  kept data dir: C:\Users\rebui\AppData\Local\res
+  kept config: C:\Users\rebui\AppData\Roaming\res\config.toml

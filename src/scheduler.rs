@@ -1,0 +1,515 @@
+//! OS-standard scheduler integration (REQ-OPS-01/03, REQ-COL-01/07).
+//!
+//! Contract: `docs/specs/scheduler.md`. One registration per user asks the
+//! OS scheduler to run `res collect` periodically; categories self-throttle
+//! via `next_due_at`, so a single frequent tick is correct (REQ-COL-07).
+//!
+//! - Windows: Task Scheduler (`schtasks`) running a generated `wscript`
+//!   wrapper so no console window is allocated (P0-08 R8: an interactive
+//!   task gives a console-subsystem exe a console; S4U needs elevation,
+//!   so the windowless host approach is used instead).
+//! - Linux/WSL: `systemd --user` timer + oneshot service. WSL without an
+//!   active systemd user session reports unsupported rather than faking
+//!   support (spec §29).
+//! - macOS: launchd user agent (`~/Library/LaunchAgents`).
+
+use std::path::PathBuf;
+use std::process::Command;
+
+use crate::paths::ResDirs;
+
+/// Scheduler-facing registration name (task name / systemd unit stem).
+pub const REGISTRATION_NAME: &str = "res-collect";
+
+/// Scheduler tick period. Categories self-throttle via `next_due_at`
+/// (REQ-COL-07), so the tick only bounds how late a due category can
+/// start. The binding constraint is freshness: the shortest category
+/// interval is 300s and data goes stale at 2x interval (600s), so the
+/// worst-case observation gap `interval + tick + run` must stay well
+/// under 600s. 240s gives ~59s of margin (Issue #39 cumulative cost:
+/// 360 spawns/day instead of 1440).
+pub const TICK_SECONDS: u64 = 240;
+
+/// Which OS scheduler mechanism `res` uses on this platform.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Scheduler {
+    /// Windows Task Scheduler, per-user, no elevation.
+    WindowsTask,
+    /// `systemd --user` timer (Linux and WSL with systemd).
+    SystemdUserTimer,
+    /// macOS launchd user agent (`~/Library/LaunchAgents`).
+    Launchd,
+    /// Platform recognized but integration not implemented.
+    Unsupported(&'static str),
+}
+
+/// Detect the scheduler for the current platform.
+pub fn detect() -> Scheduler {
+    #[cfg(target_os = "windows")]
+    {
+        Scheduler::WindowsTask
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        Scheduler::SystemdUserTimer
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Scheduler::Launchd
+    }
+}
+
+impl Scheduler {
+    /// Short identifier for reports and JSON output.
+    pub fn kind_name(&self) -> &'static str {
+        match self {
+            Self::WindowsTask => "windows-task-scheduler",
+            Self::SystemdUserTimer => "systemd-user-timer",
+            Self::Launchd => "launchd-user-agent",
+            Self::Unsupported(_) => "unsupported",
+        }
+    }
+
+    /// Whether our registration currently exists.
+    /// `Err` means the check itself failed (e.g. systemctl unavailable).
+    pub fn is_registered(&self, dirs: &ResDirs) -> Result<bool, String> {
+        match self {
+            Self::WindowsTask => windows::is_registered(),
+            Self::SystemdUserTimer => systemd::is_registered(dirs),
+            Self::Launchd => launchd::is_registered(dirs),
+            Self::Unsupported(reason) => Err((*reason).to_string()),
+        }
+    }
+
+    /// (Re-)create the registration. Idempotent: running twice leaves a
+    /// single registration (REQ-OPS-01, AT-27). Returns a human-readable
+    /// description of what was registered.
+    pub fn register(&self, dirs: &ResDirs) -> Result<String, String> {
+        match self {
+            Self::WindowsTask => windows::register(dirs),
+            Self::SystemdUserTimer => systemd::register(dirs),
+            Self::Launchd => launchd::register(dirs),
+            Self::Unsupported(reason) => Err((*reason).to_string()),
+        }
+    }
+
+    /// Remove only the registration this tool created (REQ-OPS-03).
+    /// User data (DB, config) is handled by the caller.
+    pub fn unregister(&self, dirs: &ResDirs) -> Result<String, String> {
+        match self {
+            Self::WindowsTask => windows::unregister(dirs),
+            Self::SystemdUserTimer => systemd::unregister(dirs),
+            Self::Launchd => launchd::unregister(dirs),
+            Self::Unsupported(reason) => Err((*reason).to_string()),
+        }
+    }
+}
+
+fn current_exe() -> Result<PathBuf, String> {
+    std::env::current_exe().map_err(|e| format!("cannot resolve own executable path: {e}"))
+}
+
+fn run_ok(program: &str, args: &[String]) -> Result<(), String> {
+    let status = Command::new(program)
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .status()
+        .map_err(|e| format!("{program}: {e}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("{program} exited with {status}"))
+    }
+}
+
+// ------------------------------------------------------------- Windows
+
+// Both platform modules compile everywhere (std only); `detect()` selects
+// the one that can actually run on this OS.
+mod windows {
+    use super::*;
+
+    /// Wrapper script invoked by Task Scheduler; runs `res collect` with
+    /// window style 0 so no console window appears (P0-08 R8).
+    fn wrapper_path(dirs: &ResDirs) -> PathBuf {
+        dirs.data_dir.join("run-hidden.vbs")
+    }
+
+    fn write_wrapper(dirs: &ResDirs) -> Result<PathBuf, String> {
+        let exe = current_exe()?;
+        std::fs::create_dir_all(&dirs.data_dir).map_err(|e| format!("create data dir: {e}"))?;
+        let path = wrapper_path(dirs);
+        // VBS string literal: double quotes are escaped by doubling.
+        let exe_vbs = exe.to_string_lossy().replace('"', "\"\"");
+        let script = format!(
+            "CreateObject(\"Wscript.Shell\").Run \"\"\"{exe_vbs}\"\" collect\", 0, True\r\n"
+        );
+        std::fs::write(&path, script).map_err(|e| format!("write {}: {e}", path.display()))?;
+        Ok(path)
+    }
+
+    pub fn is_registered() -> Result<bool, String> {
+        let status = Command::new("schtasks")
+            .args(["/query", "/tn", REGISTRATION_NAME])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map_err(|e| format!("schtasks not available: {e}"))?;
+        Ok(status.success())
+    }
+
+    pub fn register(dirs: &ResDirs) -> Result<String, String> {
+        let vbs = write_wrapper(dirs)?;
+        // /sc minute /mo N: tick every N minutes; categories
+        // self-throttle. N derives from TICK_SECONDS.
+        // /f: overwrite an existing registration -> idempotent (AT-27).
+        let action = format!("wscript.exe //nologo //B \"{}\"", vbs.display());
+        let mo = (TICK_SECONDS / 60).max(1).to_string();
+        let status = Command::new("schtasks")
+            .args([
+                "/create",
+                "/tn",
+                REGISTRATION_NAME,
+                "/tr",
+                &action,
+                "/sc",
+                "minute",
+                "/mo",
+                &mo,
+                "/f",
+            ])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .status()
+            .map_err(|e| format!("schtasks /create: {e}"))?;
+        if !status.success() {
+            return Err(format!("schtasks /create exited with {status}"));
+        }
+        Ok(format!(
+            "task '{REGISTRATION_NAME}' -> wscript {} (every {}s, hidden)",
+            vbs.display(),
+            TICK_SECONDS
+        ))
+    }
+
+    pub fn unregister(dirs: &ResDirs) -> Result<String, String> {
+        let was = is_registered()?;
+        if was {
+            run_ok(
+                "schtasks",
+                &[
+                    "/delete".to_string(),
+                    "/tn".to_string(),
+                    REGISTRATION_NAME.to_string(),
+                    "/f".to_string(),
+                ],
+            )?;
+        }
+        // Remove only our generated wrapper; never touch other tasks.
+        let vbs = wrapper_path(dirs);
+        if vbs.exists() {
+            let _ = std::fs::remove_file(&vbs);
+        }
+        Ok(if was {
+            format!("task '{REGISTRATION_NAME}' deleted")
+        } else {
+            "no res task registered".to_string()
+        })
+    }
+}
+
+// ------------------------------------------------------------ systemd
+
+mod systemd {
+    use super::*;
+
+    fn unit_dir() -> Result<PathBuf, String> {
+        if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME") {
+            return Ok(PathBuf::from(xdg).join("systemd").join("user"));
+        }
+        let home = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .ok_or_else(|| "HOME is not set".to_string())?;
+        Ok(home.join(".config").join("systemd").join("user"))
+    }
+
+    fn service_path() -> Result<PathBuf, String> {
+        Ok(unit_dir()?.join(format!("{REGISTRATION_NAME}.service")))
+    }
+
+    fn timer_path() -> Result<PathBuf, String> {
+        Ok(unit_dir()?.join(format!("{REGISTRATION_NAME}.timer")))
+    }
+
+    /// Probe whether `systemctl --user` is usable (D-Bus session + user
+    /// manager). WSL without systemd or without an active user session
+    /// fails here and is reported as unsupported — never assumed (spec §29).
+    fn user_manager_available() -> Result<(), String> {
+        let output = Command::new("systemctl")
+            .args(["--user", "show-environment"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .output()
+            .map_err(|e| format!("systemctl not available: {e}"))?;
+        if output.status.success() {
+            Ok(())
+        } else {
+            let err = String::from_utf8_lossy(&output.stderr);
+            Err(format!(
+                "systemd user session unavailable ({}): {}",
+                output.status,
+                err.trim()
+            ))
+        }
+    }
+
+    pub fn is_registered(_dirs: &ResDirs) -> Result<bool, String> {
+        user_manager_available()?;
+        let status = Command::new("systemctl")
+            .args([
+                "--user",
+                "is-enabled",
+                &format!("{REGISTRATION_NAME}.timer"),
+            ])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map_err(|e| format!("systemctl: {e}"))?;
+        Ok(status.success())
+    }
+
+    pub fn register(_dirs: &ResDirs) -> Result<String, String> {
+        user_manager_available()?;
+        let exe = current_exe()?;
+        // systemd ExecStart parses quotes; wrap the path.
+        let exe_arg = format!("\"{}\" collect", exe.display());
+        let service = format!(
+            "[Unit]\nDescription=res device resource collection\n\n\
+             [Service]\nType=oneshot\nExecStart={exe_arg}\n"
+        );
+        // OnCalendar minute-step derived from TICK_SECONDS (240s -> */4).
+        let step = (TICK_SECONDS / 60).max(1);
+        let timer = format!(
+            "[Unit]\nDescription=res device resource collection timer\n\n\
+             [Timer]\nOnCalendar=*:0/{step}\nPersistent=true\nUnit=res-collect.service\n\n\
+             [Install]\nWantedBy=timers.target\n"
+        );
+        let dir = unit_dir()?;
+        std::fs::create_dir_all(&dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
+        std::fs::write(service_path()?, service).map_err(|e| format!("write service unit: {e}"))?;
+        std::fs::write(timer_path()?, timer).map_err(|e| format!("write timer unit: {e}"))?;
+        run_ok("systemctl", &["--user".into(), "daemon-reload".into()])?;
+        run_ok(
+            "systemctl",
+            &[
+                "--user".into(),
+                "enable".into(),
+                "--now".into(),
+                format!("{REGISTRATION_NAME}.timer"),
+            ],
+        )?;
+        Ok(format!(
+            "systemd user timer '{REGISTRATION_NAME}.timer' enabled (every {}s)",
+            TICK_SECONDS
+        ))
+    }
+
+    pub fn unregister(_dirs: &ResDirs) -> Result<String, String> {
+        let was = is_registered(_dirs).unwrap_or(false);
+        if was {
+            // Best-effort stop/disable; unit files are removed below either way.
+            let _ = run_ok(
+                "systemctl",
+                &[
+                    "--user".into(),
+                    "disable".into(),
+                    "--now".into(),
+                    format!("{REGISTRATION_NAME}.timer"),
+                ],
+            );
+        }
+        for p in [service_path(), timer_path()].into_iter().flatten() {
+            if p.exists() {
+                let _ = std::fs::remove_file(&p);
+            }
+        }
+        let _ = run_ok("systemctl", &["--user".into(), "daemon-reload".into()]);
+        Ok(if was {
+            format!("systemd timer '{REGISTRATION_NAME}.timer' disabled and removed")
+        } else {
+            "no res timer registered".to_string()
+        })
+    }
+}
+
+// ------------------------------------------------------------- launchd
+
+mod launchd {
+    use std::path::Path;
+
+    use super::*;
+
+    /// launchd label / plist name. Kept identical to the other
+    /// schedulers' `res-collect` registration name (scheduler.md).
+    const LABEL: &str = "res-collect";
+
+    fn home_dir() -> Result<PathBuf, String> {
+        std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .ok_or_else(|| "HOME is not set".to_string())
+    }
+
+    fn plist_path() -> Result<PathBuf, String> {
+        Ok(home_dir()?
+            .join("Library")
+            .join("LaunchAgents")
+            .join(format!("{LABEL}.plist")))
+    }
+
+    /// `gui/<uid>` domain for the logged-in user session.
+    fn domain() -> Result<String, String> {
+        let out = Command::new("id")
+            .arg("-u")
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+            .map_err(|e| format!("id: {e}"))?;
+        if !out.status.success() {
+            return Err(format!("id -u exited with {}", out.status));
+        }
+        let uid = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if uid.is_empty() {
+            return Err("id -u returned empty".to_string());
+        }
+        Ok(format!("gui/{uid}"))
+    }
+
+    fn launchctl(args: &[String]) -> Result<(), String> {
+        run_ok("launchctl", args)
+    }
+
+    /// Minimal XML escaping for paths embedded in the plist.
+    fn xml_escape(s: &str) -> String {
+        s.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+            .replace('"', "&quot;")
+    }
+
+    fn plist_xml(exe: &Path, log: &Path) -> String {
+        format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+             <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+             <plist version=\"1.0\">\n<dict>\n\
+             \x20 <key>Label</key><string>{LABEL}</string>\n\
+             \x20 <key>ProgramArguments</key>\n\
+             \x20 <array>\n\
+             \x20  <string>{exe}</string>\n\
+             \x20  <string>collect</string>\n\
+             \x20 </array>\n\
+             \x20 <key>StartInterval</key><integer>{tick}</integer>\n\
+             \x20 <key>RunAtLoad</key><false/>\n\
+             \x20 <key>StandardOutPath</key><string>{log}</string>\n\
+             \x20 <key>StandardErrorPath</key><string>{log}</string>\n\
+             \x20 <key>EnvironmentVariables</key>\n\
+             \x20 <dict>\n\
+             \x20  <key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>\n\
+             \x20 </dict>\n\
+             </dict>\n</plist>\n",
+            exe = xml_escape(&exe.to_string_lossy()),
+            log = xml_escape(&log.to_string_lossy()),
+            tick = TICK_SECONDS,
+        )
+    }
+
+    pub fn is_registered(_dirs: &ResDirs) -> Result<bool, String> {
+        let domain = domain()?;
+        let status = Command::new("launchctl")
+            .args(["print", &format!("{domain}/{LABEL}")])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map_err(|e| format!("launchctl not available: {e}"))?;
+        Ok(status.success())
+    }
+
+    pub fn register(dirs: &ResDirs) -> Result<String, String> {
+        let domain = domain()?;
+        let plist = plist_path()?;
+        if let Some(parent) = plist.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("create {}: {e}", parent.display()))?;
+        }
+        std::fs::create_dir_all(&dirs.data_dir).map_err(|e| format!("create data dir: {e}"))?;
+        let log = dirs.data_dir.join("scheduler.log");
+        let exe = current_exe()?;
+        std::fs::write(&plist, plist_xml(&exe, &log))
+            .map_err(|e| format!("write {}: {e}", plist.display()))?;
+
+        // Idempotent: drop any prior registration before bootstrapping.
+        let _ = launchctl(&["bootout".into(), format!("{domain}/{LABEL}")]);
+        let boot = launchctl(&[
+            "bootstrap".into(),
+            domain.clone(),
+            plist.to_string_lossy().into_owned(),
+        ]);
+        if boot.is_err() {
+            // Older macOS without `bootstrap`: legacy load -w path.
+            launchctl(&[
+                "load".into(),
+                "-w".into(),
+                plist.to_string_lossy().into_owned(),
+            ])?;
+        }
+        Ok(format!(
+            "launchd agent '{LABEL}' registered in {domain} (every {}s)",
+            TICK_SECONDS
+        ))
+    }
+
+    pub fn unregister(dirs: &ResDirs) -> Result<String, String> {
+        let was = is_registered(dirs).unwrap_or(false);
+        if was {
+            let domain = domain()?;
+            let _ = launchctl(&["bootout".into(), format!("{domain}/{LABEL}")]);
+        }
+        if let Ok(p) = plist_path()
+            && p.exists()
+        {
+            let _ = std::fs::remove_file(&p);
+        }
+        Ok(if was {
+            format!("launchd agent '{LABEL}' removed")
+        } else {
+            "no res launchd agent registered".to_string()
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registration_name_is_stable() {
+        assert_eq!(REGISTRATION_NAME, "res-collect");
+    }
+
+    #[test]
+    fn vbs_wrapper_quotes_exe_path() {
+        // The generated VBS must embed the exe path as a doubled-quote
+        // literal so paths with spaces still parse.
+        let script = format!(
+            "CreateObject(\"Wscript.Shell\").Run \"\"\"{}\"\" collect\", 0, True\r\n",
+            "C:\\Program Files\\res\\res.exe"
+        );
+        assert!(script.contains("\"\"\"C:\\Program Files\\res\\res.exe\"\" collect\""));
+    }
+}

@@ -1,0 +1,80 @@
+{
+  "schema_version": 1,
+  "environment": {
+    "device_id": "4bd34385-fd9e-425e-b7db-0054dfaea027",
+    "environment_id": "4e2d71dd-9533-4d00-a96e-24b230dea614",
+    "host_environment_id": "4e0aa12e-76cc-400f-bbc4-02aa2106d7d4",
+    "hostname": "UUU",
+    "platform": "windows",
+    "architecture": "x86_64"
+  },
+  "generated_at": "2026-11-28T21:44:10.195490300+00:00",
+  "data": {
+    "metrics": [
+      {
+        "availability": "available",
+        "freshness": "fresh",
+        "metric": "memory.total_bytes",
+        "observed_at": 1795901941851,
+        "quality": "exact",
+        "resource_key": "host",
+        "unit": "bytes",
+        "value": 34078433280.0
+      },
+      {
+        "availability": "available",
+        "freshness": "fresh",
+        "metric": "memory.available_bytes",
+        "observed_at": 1795901941851,
+        "quality": "exact",
+        "resource_key": "host",
+        "unit": "bytes",
+        "value": 12292820992.0
+      },
+      {
+        "availability": "available",
+        "freshness": "fresh",
+        "metric": "memory.swap_total_bytes",
+        "observed_at": 1795901941851,
+        "quality": "exact",
+        "resource_key": "host",
+        "unit": "bytes",
+        "value": 15032385536.0
+      },
+      {
+        "availability": "available",
+        "freshness": "fresh",
+        "metric": "memory.swap_available_bytes",
+        "observed_at": 1795901941851,
+        "quality": "exact",
+        "resource_key": "host",
+        "unit": "bytes",
+        "value": 1030512640.0
+      },
+      {
+        "availability": "available",
+        "freshness": "fresh",
+        "metric": "memory.used_pct",
+        "observed_at": 1795901941851,
+        "quality": "exact",
+        "resource_key": "host",
+        "unit": "percent",
+        "value": 63.927857566109324
+      },
+      {
+        "availability": "unavailable",
+        "freshness": "fresh",
+        "metric": "memory.pressure_avg10",
+        "observed_at": 1795901941851,
+        "quality": "exact",
+        "resource_key": "host",
+        "unit": "percent",
+        "value": null
+      }
+    ],
+    "since_seconds": null,
+    "stats": {}
+  },
+  "findings": [],
+  "issues": []
+}
