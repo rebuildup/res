@@ -3,6 +3,12 @@
   "version": "0.1.2",
   "description": "Device Resource Utility (res): local-first device resource measurement CLI and agent plugins.",
   "license": "MIT",
+  "keywords": [
+    "pi-package"
+  ],
+  "files": [
+    "plugins"
+  ],
   "repository": {
     "type": "git",
     "url": "https://github.com/rebuildup/res"
