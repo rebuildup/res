@@ -43,6 +43,10 @@ function runResHook(sessionID: string): Promise<string> {
       if (out.length < 64 * 1024) out += chunk.toString()
     })
     child.on("close", () => finish(out.trim()))
+    // EPIPE guard: if `res` exits before reading stdin, the write
+    // errors asynchronously — swallow it; `close`/`error` already
+    // resolve the promise.
+    child.stdin?.on("error", () => {})
     try {
       child.stdin?.write(
         JSON.stringify({
