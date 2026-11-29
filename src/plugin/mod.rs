@@ -361,7 +361,9 @@ fn render(ctx: &crate::commands::ContextData, decision: &Decision, now: i64) -> 
                 short_path(&e.path)
             ));
         }
-        lines.push("Details: res context | Guidance: resource-efficiency".to_string());
+        lines.push(
+            "Details: run `res context` for live data | Guidance: resource-efficiency".to_string(),
+        );
     }
     lines.join("\n")
 }

@@ -82,8 +82,10 @@ the enforceable bound):
 
 Rendering shows at most 4 important findings, truncates long
 messages/targets, keeps paths identifiable via their last two
-components, appends `… +N more (res context)`, and always ends with
-`Details: res context`. `fit_budget` drops trailing lines before
+components, appends `… +N more (res context)`, and always ends with an
+actionable footer instructing the agent to run `res context` for live
+data (`Details: run … | Guidance: resource-efficiency`). `fit_budget`
+drops trailing lines before
 truncating the header.
 
 ## Dedup state and GC (REQ-PLG-06, R7)
