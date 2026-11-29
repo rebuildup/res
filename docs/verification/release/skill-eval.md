@@ -59,7 +59,7 @@ regeneration cost, while small, buys little at current pressure.
 | Step | Status |
 | --- | --- |
 | Skill authored + merged | Done — aude-skills PR #221 → `release-0-14-2` @ `e1971f7` |
-| aude-skills release containing it | **Pending** — requires `release-0-14-2 → main` release PR and tag (e.g. v0.14.2) by the maintainer; not created here because release→main requires explicit authorization |
+| aude-skills release containing it | **Pending authorization** — release PR rebuildup/aude-skills#217 (`release-0-14-2 → main`) exists and is MERGEABLE/CLEAN; merge + `v0.14.2` tag require explicit maintainer approval |
 | res adoption | After the tag exists: update `skills-lock.json` (`resource-efficiency` entry, `ref` = new tag, `commit` = tag SHA, `installMode: copy`) and run the project's skills bootstrap so `.agents/skills/resource-efficiency/` materializes |
 | Interim use | The pinned SHA above is valid for evaluation and manual reference; it is not a release artifact |
 
