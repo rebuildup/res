@@ -274,8 +274,14 @@ fn category_statuses(db: &Db, cfg: &Config, now: i64) -> StorageResult<Vec<Categ
         // Categories may have multiple scopes (one per inventory root,
         // connectivity target). Freshness uses the newest success across
         // scopes; outcome/timestamps come from the most recent attempt.
-        let cat_states: Vec<&crate::storage::CollectionState> =
-            states.iter().filter(|s| s.category == cat).collect();
+        // Orphaned scopes (state rows for scope keys the current config
+        // can no longer emit) are excluded so `local` leftovers from
+        // before roots/hosts were configured cannot mask live scopes.
+        let expected = crate::collector::expected_scope_keys(cfg, cat);
+        let cat_states: Vec<&crate::storage::CollectionState> = states
+            .iter()
+            .filter(|s| s.category == cat && expected.contains(&s.scope_key))
+            .collect();
         let last_success = cat_states.iter().filter_map(|s| s.last_success_at).max();
         let rep = cat_states
             .iter()
@@ -490,10 +496,11 @@ pub(crate) fn build_context(
     let ssh = ssh_views(db, cfg, con_interval, now, None)?;
 
     // Inventory highlights: top entries per scan root.
+    let inv_expected = crate::collector::expected_scope_keys(cfg, Category::Inventory);
     let inv_states = db
         .all_collection_states()?
         .into_iter()
-        .filter(|s| s.category == Category::Inventory)
+        .filter(|s| s.category == Category::Inventory && inv_expected.contains(&s.scope_key))
         .collect::<Vec<_>>();
     let mut highlights = Vec::new();
     for st in &inv_states {
@@ -838,11 +845,12 @@ pub fn run_disk(json: bool, args: &DiskArgs) -> AppResult<ExitCode> {
     // visibly partial — never presented as a complete inventory (AT-12).
     let inv_interval_s = interval_seconds(&cfg, Category::Inventory);
     let inv_top = args.top.unwrap_or(crate::inventory::CLI_TOP_PER_ROOT);
+    let inv_expected = crate::collector::expected_scope_keys(&cfg, Category::Inventory);
     let inv_states = db
         .all_collection_states()
         .map_err(storage_failure)?
         .into_iter()
-        .filter(|s| s.category == Category::Inventory)
+        .filter(|s| s.category == Category::Inventory && inv_expected.contains(&s.scope_key))
         .collect::<Vec<_>>();
     let mut inventory_roots: Vec<InventoryRootView> = Vec::new();
     for st in &inv_states {
