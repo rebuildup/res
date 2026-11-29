@@ -10,7 +10,8 @@ release candidate (`release-0-1-0`). Scope: CLI binary, OS scheduler
 | --- | --- | --- | --- | --- |
 | Windows 11 host `UUU` | `res 0.1.0` via `cargo install --path . --locked` (mise cargo bin) + `target/release/res.exe` used by scheduler wrapper | Task Scheduler `res-collect` → `run-hidden.vbs` → `res.exe collect`, repetition `PT4M` (verified via `Get-ScheduledTask`), `LastTaskResult=0` | Claude Code v2.1.332 `~/.claude/settings.json`: `res hook claude-code` on `SessionStart` + `UserPromptSubmit` | **verified live** |
 | WSL2 Ubuntu (`basic@`) | `res 0.1.0` ELF via `cargo install --path /mnt/c/Users/rebui/Desktop/res --locked` → `~/.cargo/bin/res` | systemd user timer `res-collect.timer` (`OnCalendar=*:0/4` after re-setup, `Persistent=true`) → `res-collect.service` oneshot; `systemctl --user list-timers` shows active schedule, last run `status=0/SUCCESS` | none registered (no agent runtime hook inside WSL; Claude Code runs on the Windows host) | **verified live** |
-| Linux (non-WSL) / macOS | not installed on a physical device | launchd/systemd paths implemented and CI-verified (Issue #38) | n/a | CI-verified only — no physical device available |
+| macOS `mac` (100.83.203.34, arm64, macOS 27.2.1) | `res 0.1.0` via `cargo install --path ~/res --locked` → `~/.cargo/bin/res` | launchd user agent `res-collect` (`StartInterval=240`, plist `~/Library/LaunchAgents/res-collect.plist`), `launchctl kickstart gui/501/res-collect` verified | none registered (no agent runtime hook configured on the Mac yet) | **verified live** |
+| Linux (non-WSL) | not installed on a physical device | systemd path implemented and CI-verified (Issue #38) | n/a | CI-verified only — no physical device available |
 
 ## Autonomous collection evidence
 
@@ -68,11 +69,28 @@ After Issue #39 (`TICK_SECONDS=240` + hook early-exit gate) merged:
   binary; `res setup` re-run → timer unit regenerated with the new
   cadence (see PR for this issue).
 
+## macOS live evidence
+
+- `res setup` → config `~/.config/res/config.toml`, data
+  `~/Library/Application Support/res`, launchd agent `res-collect`
+  registered in `gui/501` at 240 s cadence.
+- `res collect` → all four categories `executed`; `res doctor` → all
+  checks `ok` (cli 0.1.0, sqlite 3.54.1, schema v3, scheduler
+  registered, last measurement fresh, storage 0.2 MiB / 32 MiB).
+- `res status` → system/runtime/inventory/connectivity all `fresh` /
+  `outcome=success`.
+- `launchctl kickstart gui/501/res-collect` succeeded; plist shows
+  `StartInterval => 240`.
+
 ## Honest gaps
 
-- macOS has no physical device; launchd path is CI-verified only.
-- Linux non-WSL likewise has no physical device.
-- The hook E2E evidence predates the Issue #39 early-exit gate; the
-  notification contract is unchanged (gate only skips work that could
-  not have produced output), and the gate itself is covered by unit
-  tests (`plugin::tests::within_interval_stays_silent`).
+- Linux non-WSL has no physical device; systemd path is CI-verified
+  only (WSL2 covers the Linux adapter on real hardware).
+- macOS has no agent-runtime plugin wiring yet (no hook configured).
+- The hook E2E evidence predates the Issue #39 early-exit gate and the
+  Issue #50 footer wording change; notification semantics are covered
+  by unit tests, and the installed PATH binary was refreshed after
+  #51 so live hooks emit the current footer.
+- Post-fix agent behavior (whether the imperative footer makes agents
+  run `res context`) is not yet re-verified — see
+  `usability-eval.md`.
