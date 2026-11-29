@@ -245,6 +245,7 @@ struct MountEntry {
     device: String,
     mount_point: String,
     fs_type: String,
+    read_only: bool,
 }
 
 /// Parse `mount` output: `<dev> on <dir> (<fstype>, <opts...>)`.
@@ -262,16 +263,21 @@ fn parse_mount_output(text: &str) -> Vec<MountEntry> {
         let Some(opts) = opts.strip_suffix(')') else {
             continue;
         };
-        let Some(fs_type) = opts.split(',').next().map(str::trim) else {
+        let mut parts = opts.split(',').map(str::trim);
+        let Some(fs_type) = parts.next() else {
             continue;
         };
         if fs_type.is_empty() {
             continue;
         }
+        // `read-only`/`rdonly` mounts (sealed system volume, disk
+        // images) have fixed capacity that is not actionable (Issue #47).
+        let read_only = parts.any(|o| o == "read-only" || o == "rdonly");
         out.push(MountEntry {
             device: dev.trim().to_string(),
             mount_point: mnt.trim().to_string(),
             fs_type: fs_type.to_string(),
+            read_only,
         });
     }
     out
@@ -321,6 +327,9 @@ fn probe_volumes(deadline: Instant, snap: &mut SystemSnapshot) {
             break;
         }
         if !LOCAL_FS_TYPES.contains(&entry.fs_type.as_str()) {
+            continue;
+        }
+        if entry.read_only {
             continue;
         }
         let key = volume_dedupe_key(&entry);
@@ -388,22 +397,36 @@ mod tests {
     }
 
     #[test]
+    fn mount_output_detects_read_only() {
+        let text = "/dev/disk3s1s1 on / (apfs, sealed, local, read-only, journaled)\n\
+                    /dev/disk3s5 on /System/Volumes/Data (apfs, local, journaled)\n\
+                    /dev/disk6s1 on /Volumes/Install (hfs, local, nodev, nosuid, read-only)\n";
+        let m = parse_mount_output(text);
+        assert!(m[0].read_only);
+        assert!(!m[1].read_only);
+        assert!(m[2].read_only);
+    }
+
+    #[test]
     fn apfs_container_dedupes() {
         let sys = MountEntry {
             device: "/dev/disk3s1s1".into(),
             mount_point: "/".into(),
             fs_type: "apfs".into(),
+            read_only: false,
         };
         let data = MountEntry {
             device: "/dev/disk3s5".into(),
             mount_point: "/System/Volumes/Data".into(),
             fs_type: "apfs".into(),
+            read_only: false,
         };
         assert_eq!(volume_dedupe_key(&sys), volume_dedupe_key(&data));
         let other = MountEntry {
             device: "/dev/disk5s1".into(),
             mount_point: "/Volumes/Ext".into(),
             fs_type: "apfs".into(),
+            read_only: false,
         };
         assert_ne!(volume_dedupe_key(&sys), volume_dedupe_key(&other));
         // Non-APFS keeps its device node.
@@ -411,6 +434,7 @@ mod tests {
             device: "/dev/disk4s2".into(),
             mount_point: "/Volumes/Old".into(),
             fs_type: "hfs".into(),
+            read_only: false,
         };
         assert_eq!(volume_dedupe_key(&hfs), "/dev/disk4s2");
     }

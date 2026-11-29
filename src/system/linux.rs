@@ -149,6 +149,12 @@ fn probe_volumes(deadline: Instant, snap: &mut SystemSnapshot) {
         if !LOCAL_FS_TYPES.contains(&entry.fs_type.as_str()) {
             continue;
         }
+        // Read-only mounts (e.g. the WSL2 kernel-headers image) are
+        // fixed-size by design; their capacity is not actionable and
+        // must not raise disk findings (Issue #47).
+        if entry.read_only {
+            continue;
+        }
         // One report per backing device; bind mounts share capacity.
         if !seen_devices.insert(entry.device.clone()) {
             continue;
@@ -174,20 +180,25 @@ struct MountEntry {
     device: String,
     mount_point: String,
     fs_type: String,
+    read_only: bool,
 }
 
-/// Parse `/proc/mounts` (device, mount, fstype columns; octal escapes).
+/// Parse `/proc/mounts` (device, mount, fstype, options columns;
+/// octal escapes in paths).
 fn parse_mounts(text: &str) -> Vec<MountEntry> {
     let mut out = Vec::new();
     for line in text.lines() {
         let mut cols = line.split_whitespace();
-        let (Some(dev), Some(mnt), Some(fs)) = (cols.next(), cols.next(), cols.next()) else {
+        let (Some(dev), Some(mnt), Some(fs), Some(opts)) =
+            (cols.next(), cols.next(), cols.next(), cols.next())
+        else {
             continue;
         };
         out.push(MountEntry {
             device: dev.to_string(),
             mount_point: unescape_mount(mnt),
             fs_type: fs.to_string(),
+            read_only: opts.split(',').any(|o| o == "ro"),
         });
     }
     out
@@ -281,7 +292,19 @@ mod tests {
         assert_eq!(m.len(), 3);
         assert_eq!(m[0].device, "/dev/sda1");
         assert_eq!(m[0].fs_type, "ext4");
+        assert!(!m[0].read_only);
         assert_eq!(m[2].fs_type, "tmpfs");
+    }
+
+    #[test]
+    fn mounts_detect_read_only() {
+        // Issue #47: `ro` must be matched as a standalone option,
+        // not inside e.g. `errors=remount-ro`.
+        let text = "/dev/sdb /usr/src/linux-headers ext4 ro,relatime 0 0\n\
+                    /dev/sda1 / ext4 rw,errors=remount-ro 0 0\n";
+        let m = parse_mounts(text);
+        assert!(m[0].read_only);
+        assert!(!m[1].read_only);
     }
 
     #[test]

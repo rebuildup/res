@@ -30,12 +30,16 @@ framework records a `failed` observation.
   `zfs`, `vfat`, `msdos`, `ntfs*`, `exfat`). `tmpfs`/`overlay`/`drvfs`/`9p`/
   `squashfs` and other pseudo or interop filesystems are excluded — WSL
   does not re-collect Windows host drives (REQ-WSL-04). One entry per
-  backing device (bind mounts share capacity).
+  backing device (bind mounts share capacity). Mounts flagged `ro`
+  (read-only, e.g. the WSL2 kernel-headers image) are excluded: their
+  capacity is fixed by design and not actionable (Issue #47).
 - macOS: whitelist `apfs`, `hfs`, `ufs`, `msdos`, `exfat`, `ntfs`;
   `devfs`/`autofs`/`smbfs`/`nfs` and other pseudo or network
-  filesystems excluded. APFS volumes in one container share capacity,
-  so entries are deduplicated by container device
-  (`disk3s1s1`/`disk3s5` → `disk3`); one entry per container.
+  filesystems excluded. Mounts flagged `read-only`/`rdonly` (sealed
+  system volume, disk images) are likewise excluded. APFS volumes in
+  one container share capacity, so entries are deduplicated by
+  container device (`disk3s1s1`/`disk3s5` → `disk3`); one entry per
+  container.
 - Per-volume `statvfs` failure is recorded in `volume_errors` and makes
   the batch `partial`, not failed.
 
