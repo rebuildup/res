@@ -365,6 +365,23 @@ pub fn run_doctor(json: bool) -> AppResult<ExitCode> {
         ),
     });
 
+    // REQ-DATA-16 failsafe state (Issue #88): a live probe so `doctor`
+    // shows whether observation writes are currently paused.
+    let failsafe = crate::capacity::failsafe_active(&db_path, &cfg.storage);
+    checks.push(Check {
+        name: "storage_failsafe",
+        status: if failsafe {
+            CheckStatus::Warn
+        } else {
+            CheckStatus::Ok
+        },
+        detail: if failsafe {
+            "disk failsafe active — bulk writes paused".to_string()
+        } else {
+            "off".to_string()
+        },
+    });
+
     let enabled: Vec<String> = [
         ("system", cfg.collection.system.enabled),
         ("runtime", cfg.collection.runtime.enabled),
