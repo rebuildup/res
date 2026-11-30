@@ -256,20 +256,67 @@ pub fn observe_inventory(
 
     let mut batches = Vec::new();
     let mut remaining = crate::inventory::MAX_ENTRIES_TOTAL;
-    let mut seen_canonical: HashSet<std::path::PathBuf> = HashSet::new();
 
+    // Pre-compute each root's plan so the shared run deadline can be
+    // fairly divided across the roots that will actually be scanned.
+    // Without this, one huge root (e.g. `~/AppData`) can consume the
+    // whole deadline and leave every later root with `deadline_exhausted`
+    // and no measurement at all. Each scan gets at most
+    // `remaining_time / roots_left`; roots that finish early donate
+    // their unused share to later roots.
+    enum RootPlan {
+        /// Canonical duplicate of an earlier root: no batch, no scan.
+        Skip,
+        /// Existing directory: eligible for scanning.
+        Scan,
+        /// Missing or not a directory: failed batch, no scan.
+        Missing,
+    }
+    let mut plans = Vec::with_capacity(roots.len());
+    let mut seen_canonical: HashSet<std::path::PathBuf> = HashSet::new();
     for (path, _label) in &roots {
+        let canon = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
+        if !seen_canonical.insert(canon) {
+            plans.push(RootPlan::Skip);
+            continue;
+        }
+        let is_dir = std::fs::symlink_metadata(path)
+            .map(|m| m.is_dir())
+            .unwrap_or(false);
+        plans.push(if is_dir {
+            RootPlan::Scan
+        } else {
+            RootPlan::Missing
+        });
+    }
+    let total_scans = plans.iter().filter(|p| matches!(p, RootPlan::Scan)).count();
+    let mut scans_started = 0usize;
+
+    for ((path, _label), plan) in roots.iter().zip(plans.iter()) {
         // root_key is the expanded path: stable across runs and unique
         // per configured root (REQ-CFG-02 scope separation).
         let root_key = path.to_string_lossy().into_owned();
 
-        // Same-root dedup (REQ-INV-05): canonicalize when possible.
-        let canon = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
-        if !seen_canonical.insert(canon) {
-            continue;
-        }
-
         let finished = now_ms();
+
+        match plan {
+            RootPlan::Skip => continue,
+            RootPlan::Missing => {
+                let mut samples = Vec::new();
+                scan_samples(&mut samples, &root_key, None, 0, 0, finished);
+                batches.push(batch_for(
+                    &root_key,
+                    started,
+                    finished,
+                    Outcome::Failed,
+                    Some("inventory_root_unavailable"),
+                    Vec::new(),
+                    samples,
+                ));
+                continue;
+            }
+            RootPlan::Scan => {}
+        }
 
         // Global entry budget exhausted: record an honest partial batch
         // without scanning (REQ-INV-02 storage caps).
@@ -304,26 +351,16 @@ pub fn observe_inventory(
             continue;
         }
 
-        // Root must be an existing directory.
-        let root_ok = std::fs::symlink_metadata(path)
-            .map(|m| m.is_dir())
-            .unwrap_or(false);
-        if !root_ok {
-            let mut samples = Vec::new();
-            scan_samples(&mut samples, &root_key, None, 0, 0, finished);
-            batches.push(batch_for(
-                &root_key,
-                started,
-                finished,
-                Outcome::Failed,
-                Some("inventory_root_unavailable"),
-                Vec::new(),
-                samples,
-            ));
-            continue;
-        }
+        // Fair-share slice of the remaining run deadline for this scan.
+        // `scans_started` counts scans already begun, so `roots_left`
+        // includes the current root.
+        let roots_left = (total_scans - scans_started).max(1) as u32;
+        scans_started += 1;
+        let now = Instant::now();
+        let slice = ctx.deadline.saturating_duration_since(now) / roots_left;
+        let scan_deadline = (now + slice).min(ctx.deadline);
 
-        let outcome = scan::scan_root(path, ctx.deadline);
+        let outcome = scan::scan_root(path, scan_deadline);
         let finished = now_ms();
 
         match outcome {
@@ -540,5 +577,51 @@ mod tests {
             Some("deadline_exhausted")
         );
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn huge_root_cannot_starve_later_roots() {
+        // A slow first root must not consume the whole shared deadline:
+        // fair-share slices guarantee the later root is still measured.
+        let slow = tmpdir();
+        let fast = tmpdir();
+        // Hardlinks create thousands of directory entries cheaply; the
+        // scan stats each one, which exceeds the fair slice. NTFS caps
+        // links per file, so spread them across several blobs.
+        for b in 0..12 {
+            let blob = slow.join(format!("blob{b}.bin"));
+            std::fs::write(&blob, b"x").unwrap();
+            for i in 0..1000 {
+                std::fs::hard_link(&blob, slow.join(format!("f{b}_{i}"))).unwrap();
+            }
+        }
+
+        let cfg = cfg_with_roots(vec![
+            InventoryRoot {
+                path: slow.clone(),
+                label: None,
+            },
+            InventoryRoot {
+                path: fast.clone(),
+                label: None,
+            },
+        ]);
+        let mut ctx = ctx_for(&cfg, 30);
+        ctx.deadline = Instant::now() + std::time::Duration::from_millis(200);
+        let batches = observe_inventory(&ctx, &db()).unwrap();
+        assert_eq!(batches.len(), 2);
+        let fast_batch = batches
+            .iter()
+            .find(|b| b.observation.scope_key == fast.to_string_lossy().as_ref())
+            .expect("fast root batch");
+        // Without fair-share the slow root could eat the entire 400ms
+        // deadline and the fast root would get deadline_exhausted.
+        assert_ne!(
+            fast_batch.observation.error_code.as_deref(),
+            Some("deadline_exhausted")
+        );
+        assert_eq!(fast_batch.observation.outcome, Outcome::Success);
+        std::fs::remove_dir_all(&slow).unwrap();
+        std::fs::remove_dir_all(&fast).unwrap();
     }
 }

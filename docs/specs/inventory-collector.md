@@ -65,6 +65,11 @@ Iterative post-order walk (`src/inventory/scan.rs`), deadline-aware:
   the result; they do not abort the scan.
 - The run deadline stops descent; already-measured partial totals still
   propagate upward. `timed_out`/`errors` ⇒ `stats.complete() = false`.
+- The run deadline is fairly divided across the roots that will actually
+  be scanned: each scan gets at most `remaining_time / roots_left`, so a
+  single huge root cannot consume the whole deadline and leave later
+  roots with `deadline_exhausted` and no measurement. Roots that finish
+  early donate their unused share to later roots.
 
 ## Completeness contract (REQ-INV-02/05, AT-12)
 
