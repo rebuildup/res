@@ -539,7 +539,7 @@ fn hook_inner(runtime: Runtime) -> Result<bool, String> {
         }
     };
 
-    let ctx = build_context(&db, &cfg, now).map_err(|e| e.to_string())?;
+    let ctx = build_context(&db, &cfg, &dirs, now).map_err(|e| e.to_string())?;
 
     let Some(decision) = decide(&ctx.findings, &state, now, &cfg, is_session_event) else {
         // Record the check only when one actually ran — an invocation

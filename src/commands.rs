@@ -201,6 +201,50 @@ fn host_capacity() -> Option<crate::wsl::HostCapacity> {
     crate::paths::is_wsl().then(crate::wsl::query_host_capacity)
 }
 
+/// Live capacity/failsafe snapshot for `status`/`context` (REQ-DATA-16,
+/// Issue #88). One `statfs` plus a few file stats on the data dir —
+/// cheap enough for query commands; never scans directories.
+fn capacity_status(dirs: &ResDirs, cfg: &Config) -> crate::capacity::CapacityReport {
+    crate::capacity::report(&dirs.data_dir, &dirs.db_path(), &cfg.storage)
+}
+
+fn capacity_json(cap: &crate::capacity::CapacityReport) -> serde_json::Value {
+    serde_json::json!({
+        "data_dir_bytes": cap.data_dir_bytes,
+        "db_bytes": cap.db_bytes,
+        "wal_bytes": cap.wal_bytes,
+        "volume_free_bytes": cap.volume_free_bytes,
+        "db_budget_bytes": cap.db_budget_bytes,
+        "dir_budget_bytes": cap.dir_budget_bytes,
+        "failsafe_min_free_bytes": cap.failsafe_min_free_bytes,
+        "failsafe_active": cap.failsafe_active,
+    })
+}
+
+/// STORAGE_FAILSAFE_ACTIVE (REQ-DATA-16, Issue #88): the failsafe is a
+/// live probe like HOST_CAPACITY_UNKNOWN — emitted directly by read
+/// commands, not stored, so it does not belong in `diagnostics::evaluate`.
+/// Surfacing it here is what lets agents see that observation writes are
+/// paused (and later resumed) instead of only noticing DATA_STALE.
+fn failsafe_finding(cap: &crate::capacity::CapacityReport, now: i64) -> Option<Finding> {
+    if !cap.failsafe_active {
+        return None;
+    }
+    Some(Finding::new(
+        "STORAGE_FAILSAFE_ACTIVE",
+        diagnostics::Severity::Warning,
+        "data-dir",
+        now,
+        Freshness::Fresh,
+        serde_json::json!({
+            "volume_free_bytes": cap.volume_free_bytes,
+            "failsafe_min_free_bytes": cap.failsafe_min_free_bytes,
+        }),
+        "disk failsafe active: bulk observation writes are paused to protect the last snapshot",
+        Some("res disk".to_string()),
+    ))
+}
+
 // ---------------------------------------------------------------- status
 
 #[derive(Serialize)]
@@ -230,8 +274,14 @@ fn category_statuses(db: &Db, cfg: &Config, now: i64) -> StorageResult<Vec<Categ
         // Categories may have multiple scopes (one per inventory root,
         // connectivity target). Freshness uses the newest success across
         // scopes; outcome/timestamps come from the most recent attempt.
-        let cat_states: Vec<&crate::storage::CollectionState> =
-            states.iter().filter(|s| s.category == cat).collect();
+        // Orphaned scopes (state rows for scope keys the current config
+        // can no longer emit) are excluded so `local` leftovers from
+        // before roots/hosts were configured cannot mask live scopes.
+        let expected = crate::collector::expected_scope_keys(cfg, cat);
+        let cat_states: Vec<&crate::storage::CollectionState> = states
+            .iter()
+            .filter(|s| s.category == cat && expected.contains(&s.scope_key))
+            .collect();
         let last_success = cat_states.iter().filter_map(|s| s.last_success_at).max();
         let rep = cat_states
             .iter()
@@ -258,9 +308,10 @@ fn category_statuses(db: &Db, cfg: &Config, now: i64) -> StorageResult<Vec<Categ
 }
 
 pub fn run_status(json: bool) -> AppResult<ExitCode> {
-    let (db, cfg, _dirs) = open_readonly()?;
+    let (db, cfg, dirs) = open_readonly()?;
     let now = now_ms();
     let categories = category_statuses(&db, &cfg, now).map_err(storage_failure)?;
+    let capacity = capacity_status(&dirs, &cfg);
     let mut findings = diagnostics::evaluate(&db, &cfg, now);
     // WSL: reference Windows host capacity on demand; failure surfaces
     // as HOST_CAPACITY_UNKNOWN without failing the command (AT-17).
@@ -269,7 +320,13 @@ pub fn run_status(json: bool) -> AppResult<ExitCode> {
     {
         findings.push(f);
     }
-    let data = serde_json::json!({ "categories": categories });
+    if let Some(f) = failsafe_finding(&capacity, now) {
+        findings.push(f);
+    }
+    let data = serde_json::json!({
+        "categories": categories,
+        "capacity": capacity_json(&capacity),
+    });
 
     if json {
         return emit(json, &cfg, data, &findings, |_| {});
@@ -296,6 +353,20 @@ pub fn run_status(json: bool) -> AppResult<ExitCode> {
                 .unwrap_or_else(|| "never".to_string())
         );
     }
+    let free = capacity
+        .volume_free_bytes
+        .map(|b| format!("{:.1} GiB", b as f64 / (1024.0 * 1024.0 * 1024.0)))
+        .unwrap_or_else(|| "unknown".to_string());
+    println!(
+        "  {:<13} failsafe={} free={}",
+        "capacity",
+        if capacity.failsafe_active {
+            "active"
+        } else {
+            "off"
+        },
+        free
+    );
     print_findings(&findings);
     Ok(ExitCode::Ok)
 }
@@ -349,12 +420,21 @@ pub(crate) struct ContextData {
 
 /// Build the context payload: categories, headline metrics, SSH rows,
 /// inventory highlights, and all findings. Pure read (REQ-CLI-01).
-pub(crate) fn build_context(db: &Db, cfg: &Config, now: i64) -> StorageResult<ContextData> {
+pub(crate) fn build_context(
+    db: &Db,
+    cfg: &Config,
+    dirs: &ResDirs,
+    now: i64,
+) -> StorageResult<ContextData> {
     let categories = category_statuses(db, cfg, now)?;
+    let capacity = capacity_status(dirs, cfg);
     let mut findings = diagnostics::evaluate(db, cfg, now);
     if let Some(cap) = host_capacity()
         && let Some(f) = host_capacity_finding(&cap, now)
     {
+        findings.push(f);
+    }
+    if let Some(f) = failsafe_finding(&capacity, now) {
         findings.push(f);
     }
 
@@ -416,10 +496,11 @@ pub(crate) fn build_context(db: &Db, cfg: &Config, now: i64) -> StorageResult<Co
     let ssh = ssh_views(db, cfg, con_interval, now, None)?;
 
     // Inventory highlights: top entries per scan root.
+    let inv_expected = crate::collector::expected_scope_keys(cfg, Category::Inventory);
     let inv_states = db
         .all_collection_states()?
         .into_iter()
-        .filter(|s| s.category == Category::Inventory)
+        .filter(|s| s.category == Category::Inventory && inv_expected.contains(&s.scope_key))
         .collect::<Vec<_>>();
     let mut highlights = Vec::new();
     for st in &inv_states {
@@ -467,6 +548,7 @@ pub(crate) fn build_context(db: &Db, cfg: &Config, now: i64) -> StorageResult<Co
 
     let data = serde_json::json!({
         "categories": categories,
+        "capacity": capacity_json(&capacity),
         "headline": headline,
         "ssh": ssh,
         "inventory_highlights": highlights,
@@ -484,9 +566,9 @@ pub(crate) fn build_context(db: &Db, cfg: &Config, now: i64) -> StorageResult<Co
 }
 
 pub fn run_context(json: bool) -> AppResult<ExitCode> {
-    let (db, cfg, _dirs) = open_readonly()?;
+    let (db, cfg, dirs) = open_readonly()?;
     let now = now_ms();
-    let ctx = build_context(&db, &cfg, now).map_err(storage_failure)?;
+    let ctx = build_context(&db, &cfg, &dirs, now).map_err(storage_failure)?;
     let ContextData {
         data,
         findings,
@@ -763,11 +845,12 @@ pub fn run_disk(json: bool, args: &DiskArgs) -> AppResult<ExitCode> {
     // visibly partial — never presented as a complete inventory (AT-12).
     let inv_interval_s = interval_seconds(&cfg, Category::Inventory);
     let inv_top = args.top.unwrap_or(crate::inventory::CLI_TOP_PER_ROOT);
+    let inv_expected = crate::collector::expected_scope_keys(&cfg, Category::Inventory);
     let inv_states = db
         .all_collection_states()
         .map_err(storage_failure)?
         .into_iter()
-        .filter(|s| s.category == Category::Inventory)
+        .filter(|s| s.category == Category::Inventory && inv_expected.contains(&s.scope_key))
         .collect::<Vec<_>>();
     let mut inventory_roots: Vec<InventoryRootView> = Vec::new();
     for st in &inv_states {

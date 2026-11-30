@@ -313,6 +313,13 @@ pub fn run_doctor(json: bool) -> AppResult<ExitCode> {
         failed_categories = states
             .iter()
             .filter(|s| s.last_outcome.map(|o| o.as_str()) == Some("failed"))
+            // Orphaned scopes (state rows for scope keys the current
+            // config can no longer emit) are not live failures.
+            .filter(|s| {
+                cfg_opt.as_ref().is_none_or(|c| {
+                    crate::collector::expected_scope_keys(c, s.category).contains(&s.scope_key)
+                })
+            })
             .map(|s| format!("{}:{}", s.category.as_str(), s.scope_key))
             .collect();
         failed_categories.sort();
@@ -363,6 +370,23 @@ pub fn run_doctor(json: bool) -> AppResult<ExitCode> {
             data_bytes as f64 / (1024.0 * 1024.0),
             cfg.storage.total_budget_mib
         ),
+    });
+
+    // REQ-DATA-16 failsafe state (Issue #88): a live probe so `doctor`
+    // shows whether observation writes are currently paused.
+    let failsafe = crate::capacity::failsafe_active(&db_path, &cfg.storage);
+    checks.push(Check {
+        name: "storage_failsafe",
+        status: if failsafe {
+            CheckStatus::Warn
+        } else {
+            CheckStatus::Ok
+        },
+        detail: if failsafe {
+            "disk failsafe active — bulk writes paused".to_string()
+        } else {
+            "off".to_string()
+        },
     });
 
     let enabled: Vec<String> = [

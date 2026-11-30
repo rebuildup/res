@@ -130,6 +130,12 @@ fn collection_rules(
 ) -> StorageResult<()> {
     let states = db.all_collection_states()?;
     for st in &states {
+        // Skip orphaned scopes (e.g. `local` rows left behind after
+        // inventory roots / ssh hosts were configured): they can never
+        // refresh, so they would emit DATA_STALE forever.
+        if !crate::collector::expected_scope_keys(cfg, st.category).contains(&st.scope_key) {
+            continue;
+        }
         category_rules(cfg, st, now_ms, out)?;
     }
     Ok(())
@@ -436,7 +442,11 @@ fn inventory_rules(
     out: &mut Vec<Finding>,
 ) -> StorageResult<()> {
     let states = db.all_collection_states()?;
-    for st in states.iter().filter(|s| s.category == Category::Inventory) {
+    let expected = crate::collector::expected_scope_keys(cfg, Category::Inventory);
+    for st in states
+        .iter()
+        .filter(|s| s.category == Category::Inventory && expected.contains(&s.scope_key))
+    {
         // "local" is the synthetic no-roots-configured batch, not a scan.
         if st.scope_key == "local" {
             continue;
@@ -541,7 +551,12 @@ fn connectivity_rules(
     out: &mut Vec<Finding>,
 ) -> StorageResult<()> {
     let interval_s = cfg.collection.connectivity.interval_seconds;
-    for st in db.latest_connectivity_statuses()? {
+    let expected = crate::collector::expected_scope_keys(cfg, Category::Connectivity);
+    for st in db
+        .latest_connectivity_statuses()?
+        .into_iter()
+        .filter(|s| expected.contains(&s.target_key))
+    {
         let (code, message) = match st.status.as_str() {
             "authentication_failed" | "host_key_error" => (
                 "SSH_AUTH_FAILED",
@@ -780,6 +795,15 @@ mod tests {
         .unwrap();
     }
 
+    fn cfg_with_root(path: &str) -> Config {
+        let mut cfg = Config::default();
+        cfg.inventory.roots.push(crate::config::InventoryRoot {
+            path: PathBuf::from(path),
+            label: None,
+        });
+        cfg
+    }
+
     fn inv_entry(category: &str, bytes: i64) -> InventoryEntry {
         InventoryEntry {
             root_key: "/scan/root".to_string(),
@@ -812,7 +836,7 @@ mod tests {
             ],
             Some(1.0),
         );
-        let findings = evaluate(&db, &Config::default(), now);
+        let findings = evaluate(&db, &cfg_with_root("/scan/root"), now);
         assert!(findings.iter().any(|f| f.code == "LARGE_BUILD_ARTIFACTS"));
         assert!(findings.iter().any(|f| f.code == "LARGE_CACHE"));
         assert!(!findings.iter().any(|f| f.code == "INVENTORY_INCOMPLETE"));
@@ -833,7 +857,7 @@ mod tests {
             vec![inv_entry("other", 100)],
             Some(0.0),
         );
-        let findings = evaluate(&db, &Config::default(), now);
+        let findings = evaluate(&db, &cfg_with_root("/scan/root"), now);
         let f = findings
             .iter()
             .find(|f| f.code == "INVENTORY_INCOMPLETE")
@@ -856,9 +880,43 @@ mod tests {
             vec![inv_entry("rust-build-artifact", 1024)],
             Some(1.0),
         );
-        let findings = evaluate(&db, &Config::default(), now);
+        let findings = evaluate(&db, &cfg_with_root("/scan/root"), now);
         assert!(!findings.iter().any(|f| f.code.starts_with("LARGE_")));
         assert!(!findings.iter().any(|f| f.code == "INVENTORY_INCOMPLETE"));
+    }
+
+    #[test]
+    fn orphaned_local_inventory_scope_does_not_emit_data_stale() {
+        let dir = tmpdir();
+        let mut db = Db::open_writer(&dir.join("t.sqlite3")).unwrap();
+        let now = 1_000_000_000i64;
+        // Orphaned `local` scope left behind from before roots were
+        // configured: last success far beyond the stale boundary
+        // (inventory interval 3600s -> stale_after 7200s).
+        commit_inventory(
+            &mut db,
+            "inv-orphan",
+            "local",
+            now - 50_000_000,
+            now - 49_999_000,
+            Outcome::Success,
+            vec![],
+            Some(1.0),
+        );
+        // The live per-root scope is fresh.
+        commit_inventory(
+            &mut db,
+            "inv-live",
+            "/scan/root",
+            now - 2000,
+            now - 1000,
+            Outcome::Success,
+            vec![inv_entry("other", 100)],
+            Some(1.0),
+        );
+        let findings = evaluate(&db, &cfg_with_root("/scan/root"), now);
+        assert!(!findings.iter().any(|f| f.code == "DATA_STALE"));
+        assert!(!findings.iter().any(|f| f.code == "COLLECTION_FAILED"));
     }
 
     #[test]
