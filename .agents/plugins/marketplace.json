@@ -1,7 +1,7 @@
 {
-  "name": "rebuildup",
+  "name": "res",
   "interface": {
-    "displayName": "rebuildup"
+    "displayName": "res"
   },
   "plugins": [
     {

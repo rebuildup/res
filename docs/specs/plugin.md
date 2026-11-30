@@ -141,16 +141,28 @@ fail open when it is absent.
   Codex also reads this file as a legacy-compatible marketplace.
 - `.agents/plugins/marketplace.json`: Codex marketplace.
 
+The marketplace name is `res`, not the org name `rebuildup`: marketplace
+names are unique per machine, and `rebuildup` is already claimed by
+`rebuildup/skill-graph` on some devices, which made `res` uninstallable
+there (#98). Devices that installed `res@rebuildup` migrate with:
+
+```text
+claude plugin uninstall res@rebuildup
+claude plugin marketplace remove rebuildup   # only if it points at rebuildup/res
+claude plugin marketplace add rebuildup/res
+claude plugin install res@res
+```
+
 Install paths:
 
 ```text
 # Claude Code
 claude plugin marketplace add rebuildup/res
-claude plugin install res@rebuildup        # or /plugin install res@rebuildup
+claude plugin install res@res             # or /plugin install res@res
 
 # Codex
 codex plugin marketplace add rebuildup/res
-codex plugin add res@rebuildup             # hooks require one-time trust review in /hooks
+codex plugin add res@res                  # hooks require one-time trust review in /hooks
 
 # OpenCode (git package with subdirectory selector)
 opencode plugin add 'github:rebuildup/res#main::path:plugins/opencode'
