@@ -246,7 +246,8 @@ fn backing_volume<'a>(base_path: &str, volumes: &'a [WinVolume]) -> Option<&'a W
 /// non-Unix targets where the fallback can never match.
 #[cfg(unix)]
 fn own_uid() -> u32 {
-    libc::getuid()
+    // SAFETY: getuid has no preconditions and cannot fail.
+    unsafe { libc::getuid() }
 }
 
 #[cfg(not(unix))]
