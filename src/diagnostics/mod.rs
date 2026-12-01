@@ -5,7 +5,8 @@
 //! functions — no rule engine or DSL (REQ-DIA-03). This module implements
 //! the initial rule set for the `system` category:
 //! `DISK_LOW`, `DISK_CRITICAL`, `DISK_DECLINING`, `MEMORY_LOW`,
-//! `CPU_SUSTAINED_HIGH`, `DATA_STALE`, `COLLECTION_FAILED`.
+//! `CPU_SUSTAINED_HIGH`, `DATA_STALE`, `COLLECTION_FAILED`,
+//! `WSL_CACHE_RETAINED`.
 //! Inventory/connectivity/runtime codes land with their collectors.
 
 use serde::Serialize;
@@ -220,6 +221,7 @@ fn system_rules(db: &Db, cfg: &Config, now_ms: i64, out: &mut Vec<Finding>) -> S
 
     disk_rules(db, cfg, &obs, observed_at, freshness, now_ms, out)?;
     memory_rules(db, cfg, observed_at, freshness, out)?;
+    wsl_cache_rule(db, crate::paths::is_wsl(), observed_at, freshness, out)?;
     cpu_rule(db, cfg, now_ms, out)?;
     Ok(())
 }
@@ -358,6 +360,63 @@ fn memory_rules(
             Some("res memory".to_string()),
         ));
     }
+    Ok(())
+}
+
+/// WSL_CACHE_RETAINED (Issue #120): on WSL2 the guest's reclaimable page
+/// cache stays inside the VM and is returned to the Windows host only
+/// lazily (`autoMemoryReclaim`). When it grows large relative to guest
+/// RAM it is the pool that starves the host even though the guest's own
+/// `MemAvailable` looks healthy. Advisory info — res never drops caches
+/// itself; the message carries the manual mitigation.
+fn wsl_cache_rule(
+    db: &Db,
+    is_wsl: bool,
+    observed_at: i64,
+    freshness: Freshness,
+    out: &mut Vec<Finding>,
+) -> StorageResult<()> {
+    if !is_wsl {
+        return Ok(());
+    }
+    let reclaim = latest_sample(db, "memory.reclaimable_bytes")?;
+    let total = latest_sample(db, "memory.total_bytes")?;
+    let (Some(r), Some(t)) = (reclaim, total) else {
+        return Ok(());
+    };
+    let (Some(r_b), Some(t_b)) = (r.value, t.value) else {
+        return Ok(());
+    };
+    if t_b <= 0.0 {
+        return Ok(());
+    }
+    // Conservative thresholds: only the regime where the retained cache
+    // is both absolutely large and a major share of guest RAM — the
+    // conditions under which the Windows host was observed starving.
+    const MIN_RECLAIMABLE_GIB: f64 = 8.0;
+    const MIN_RECLAIMABLE_PCT: f64 = 35.0;
+    let reclaim_gib = r_b / GIB;
+    let reclaim_pct = r_b / t_b * 100.0;
+    if reclaim_gib < MIN_RECLAIMABLE_GIB || reclaim_pct < MIN_RECLAIMABLE_PCT {
+        return Ok(());
+    }
+    out.push(Finding::new(
+        "WSL_CACHE_RETAINED",
+        Severity::Info,
+        "host",
+        observed_at,
+        freshness,
+        serde_json::json!({
+            "reclaimable_bytes": r_b, "total_bytes": t_b,
+            "reclaimable_pct": reclaim_pct,
+        }),
+        format!(
+            "WSL guest retains {reclaim_gib:.1} GiB of reclaimable page cache ({reclaim_pct:.0}% of RAM); \
+             WSL2 returns it to the Windows host only lazily, so the host can run short on memory \
+             while the guest looks healthy — `sync && echo 3 | sudo tee /proc/sys/vm/drop_caches` releases it promptly"
+        ),
+        Some("res memory".to_string()),
+    ));
     Ok(())
 }
 
@@ -966,6 +1025,67 @@ mod tests {
         let findings = evaluate(&db, &cfg_with_root("/scan/root"), now);
         assert!(!findings.iter().any(|f| f.code == "DATA_STALE"));
         assert!(!findings.iter().any(|f| f.code == "COLLECTION_FAILED"));
+    }
+
+    fn mem_sample(metric: &str, obs_at: i64, bytes: f64) -> Sample {
+        Sample {
+            metric: metric.to_string(),
+            resource_key: "host".to_string(),
+            observed_at: obs_at,
+            value: Some(bytes),
+            unit: Some("bytes".to_string()),
+            quality: None,
+        }
+    }
+
+    fn wsl_cache_fixtures(db: &mut Db, reclaimable: f64, total: f64, at: i64) {
+        commit(
+            db,
+            "wsl-cache",
+            at - 1000,
+            at,
+            vec![
+                mem_sample("memory.reclaimable_bytes", at, reclaimable),
+                mem_sample("memory.total_bytes", at, total),
+            ],
+        );
+    }
+
+    #[test]
+    fn wsl_cache_fires_on_large_reclaimable_share() {
+        let dir = tmpdir();
+        let mut db = Db::open_writer(&dir.join("t.sqlite3")).unwrap();
+        let at = 1_000_000_000i64;
+        // 10 GiB reclaimable of 20 GiB total = 50% — above both thresholds.
+        wsl_cache_fixtures(&mut db, 10.0 * GIB, 20.0 * GIB, at);
+        let mut out = Vec::new();
+        wsl_cache_rule(&db, true, at, Freshness::Fresh, &mut out).unwrap();
+        let f = out.iter().find(|f| f.code == "WSL_CACHE_RETAINED");
+        assert!(f.is_some());
+        assert_eq!(f.unwrap().severity, Severity::Info);
+    }
+
+    #[test]
+    fn wsl_cache_quiet_below_thresholds() {
+        let dir = tmpdir();
+        let mut db = Db::open_writer(&dir.join("t.sqlite3")).unwrap();
+        let at = 1_000_000_000i64;
+        // 4 GiB reclaimable of 32 GiB = 12.5% — below both thresholds.
+        wsl_cache_fixtures(&mut db, 4.0 * GIB, 32.0 * GIB, at);
+        let mut out = Vec::new();
+        wsl_cache_rule(&db, true, at, Freshness::Fresh, &mut out).unwrap();
+        assert!(!out.iter().any(|f| f.code == "WSL_CACHE_RETAINED"));
+    }
+
+    #[test]
+    fn wsl_cache_quiet_off_wsl() {
+        let dir = tmpdir();
+        let mut db = Db::open_writer(&dir.join("t.sqlite3")).unwrap();
+        let at = 1_000_000_000i64;
+        wsl_cache_fixtures(&mut db, 19.0 * GIB, 23.0 * GIB, at);
+        let mut out = Vec::new();
+        wsl_cache_rule(&db, false, at, Freshness::Fresh, &mut out).unwrap();
+        assert!(out.is_empty());
     }
 
     #[test]

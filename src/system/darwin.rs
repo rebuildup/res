@@ -236,6 +236,7 @@ fn memory_section() -> Result<MemorySection, String> {
         swap_total_bytes: swap_total,
         swap_available_bytes: swap_used,
         pressure_avg10,
+        reclaimable_bytes: None,
     })
 }
 

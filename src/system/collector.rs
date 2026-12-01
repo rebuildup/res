@@ -191,6 +191,14 @@ pub fn build_batch(
         "percent",
         finished_at,
     );
+    push_sample(
+        &mut samples,
+        "memory.reclaimable_bytes",
+        HOST,
+        mem.and_then(|m| m.reclaimable_bytes).map(|v| v as f64),
+        "bytes",
+        finished_at,
+    );
 
     // --- Volumes (REQ-SYS-01) ---
     let volumes: Vec<VolumeEntry> = snap.volumes.clone();

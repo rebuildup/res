@@ -1228,6 +1228,7 @@ const MEMORY_METRICS: &[&str] = &[
     "memory.swap_available_bytes",
     "memory.used_pct",
     "memory.pressure_avg10",
+    "memory.reclaimable_bytes",
 ];
 
 pub fn run_memory(json: bool, args: &MemoryArgs) -> AppResult<ExitCode> {
