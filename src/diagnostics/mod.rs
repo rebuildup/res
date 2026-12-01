@@ -136,12 +136,13 @@ fn collection_rules(
         if !crate::collector::expected_scope_keys(cfg, st.category).contains(&st.scope_key) {
             continue;
         }
-        category_rules(cfg, st, now_ms, out)?;
+        category_rules(db, cfg, st, now_ms, out)?;
     }
     Ok(())
 }
 
 fn category_rules(
+    db: &Db,
     cfg: &Config,
     st: &CollectionState,
     now_ms: i64,
@@ -151,7 +152,17 @@ fn category_rules(
     let Some(attempt_at) = st.last_attempt_at else {
         return Ok(()); // never ran: nothing to diagnose yet
     };
-    let freshness = classify(st.last_success_at, interval_s, now_ms);
+    // DATA_STALE judges the freshness of the newest *data* observation.
+    // `partial` batches are data observations too (storage.md), so a
+    // scope that only ever completes partially — e.g. inventory roots
+    // too large for the run deadline — is fresh, not stale; its
+    // incompleteness is reported separately by INVENTORY_INCOMPLETE
+    // (Issue #107).
+    let data_at = db
+        .latest_data_observation(st.category, &st.scope_key)?
+        .map(|o| o.finished_at)
+        .or(st.last_success_at);
+    let freshness = classify(data_at, interval_s, now_ms);
     let stale_after = stale_after_ms(interval_s);
 
     // COLLECTION_FAILED: the newest attempt failed (REQ-DIA-03).
@@ -175,21 +186,19 @@ fn category_rules(
         ));
     }
 
-    // DATA_STALE: successful data older than the stale boundary, or no
-    // success ever recorded and attempts themselves are stale.
-    let success_stale = st
-        .last_success_at
-        .map(|t| now_ms - t > stale_after)
-        .unwrap_or(false);
-    let never_succeeded_stale = st.last_success_at.is_none() && now_ms - attempt_at > stale_after;
-    if success_stale || never_succeeded_stale {
+    // DATA_STALE: newest data (success or partial) older than the stale
+    // boundary, or no data ever recorded and attempts themselves stale.
+    let data_stale = data_at.map(|t| now_ms - t > stale_after).unwrap_or(false);
+    let never_data_stale = data_at.is_none() && now_ms - attempt_at > stale_after;
+    if data_stale || never_data_stale {
         out.push(Finding::new(
             "DATA_STALE",
             Severity::Warning,
             st.category.as_str(),
-            st.last_success_at.unwrap_or(attempt_at),
+            data_at.unwrap_or(attempt_at),
             Freshness::Stale,
             serde_json::json!({
+                "last_data_at": data_at,
                 "last_success_at": st.last_success_at,
                 "last_attempt_at": attempt_at,
                 "stale_after_ms": stale_after,
@@ -863,6 +872,46 @@ mod tests {
             .find(|f| f.code == "INVENTORY_INCOMPLETE")
             .expect("INVENTORY_INCOMPLETE");
         assert_eq!(f.severity, Severity::Warning);
+    }
+
+    #[test]
+    fn fresh_partial_inventory_is_not_data_stale() {
+        let dir = tmpdir();
+        let mut db = Db::open_writer(&dir.join("t.sqlite3")).unwrap();
+        let now = 1_000_000_000i64;
+        commit_inventory(
+            &mut db,
+            "inv-partial-fresh",
+            "/scan/root",
+            now - 2000,
+            now - 1000,
+            Outcome::Partial,
+            vec![inv_entry("other", 100)],
+            Some(0.0),
+        );
+        let findings = evaluate(&db, &cfg_with_root("/scan/root"), now);
+        assert!(findings.iter().any(|f| f.code == "INVENTORY_INCOMPLETE"));
+        assert!(!findings.iter().any(|f| f.code == "DATA_STALE"));
+    }
+
+    #[test]
+    fn stale_partial_inventory_is_data_stale() {
+        let dir = tmpdir();
+        let mut db = Db::open_writer(&dir.join("t.sqlite3")).unwrap();
+        let now = 1_000_000_000i64;
+        // inventory interval 3600s -> stale_after 7200s; data at now-3h.
+        commit_inventory(
+            &mut db,
+            "inv-partial-stale",
+            "/scan/root",
+            now - 10_801_000,
+            now - 10_800_000,
+            Outcome::Partial,
+            vec![inv_entry("other", 100)],
+            Some(0.0),
+        );
+        let findings = evaluate(&db, &cfg_with_root("/scan/root"), now);
+        assert!(findings.iter().any(|f| f.code == "DATA_STALE"));
     }
 
     #[test]

@@ -41,7 +41,7 @@ older = `stale`; never observed = `unknown`. See `freshness.rs`.
 | `DISK_LOW` | warning | volume `available_bytes` ≤ warn threshold |
 | `MEMORY_LOW` | warning/critical | `memory.available_bytes` ≤ thresholds |
 | `CPU_SUSTAINED_HIGH` | warning | see below |
-| `DATA_STALE` | warning | successful data older than stale boundary, or no success and stale attempts |
+| `DATA_STALE` | warning | newest data observation (`success` or `partial`) older than stale boundary, or no data ever and stale attempts |
 | `COLLECTION_FAILED` | warning | newest attempt outcome = `failed` |
 | `DISK_DECLINING` | info | `storage.available_bytes` dropped ≥ 1 GiB over trailing 24 h (≥2 samples) |
 | `LARGE_BUILD_ARTIFACTS` | info | `rust-build-artifact` inventory entries ≥ 1 GiB apparent (latest data obs per root) |
