@@ -6,8 +6,8 @@ It is intentionally short; details live in project-local Skills under
 
 The [project operating profile](.agents/skills/github-delivery/SKILL.md) is the
 current `rebuildup/aude-skills` release-driven-solo model. Upstream distribution
-source: `rebuildup/aude-skills`, pinned at tag `v0.14.1`
-(commit `2ac7951c01cdce3a59dade7eb6434e9b13382cb8`) via `skills-lock.json`.
+source: `rebuildup/aude-skills`, pinned at tag `v0.14.2`
+(commit `bb2e80b90256015dd021cd2abb4f6a6b90415760`) via `skills-lock.json`.
 
 ## 1. Project identity and boundary
 
