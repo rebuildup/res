@@ -42,7 +42,7 @@ With `res` on PATH, install the agent plugin for your runtime:
 
 # Codex
 codex plugin marketplace add rebuildup/res
-codex plugin add res@rebuildup
+codex plugin add res@res
 
 # OpenCode
 opencode plugin add 'github:rebuildup/res#main::path:plugins/opencode'

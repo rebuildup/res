@@ -67,8 +67,8 @@ CLI とは別に、Agent Plugin パッケージを同一リポジトリから配
 
 | Runtime | Package | Install |
 | --- | --- | --- |
-| Claude Code | `plugins/res/`（Agent Plugins 1.0.0） | `claude plugin marketplace add rebuildup/res` → `claude plugin install res@rebuildup` |
-| Codex | 同上 + `hooks/hooks.json` bundled hooks | `codex plugin marketplace add rebuildup/res` → `codex plugin add res@rebuildup` |
+| Claude Code | `plugins/res/`（Agent Plugins 1.0.0） | `claude plugin marketplace add rebuildup/res` → `claude plugin install res@res` |
+| Codex | 同上 + `hooks/hooks.json` bundled hooks | `codex plugin marketplace add rebuildup/res` → `codex plugin add res@res` |
 | Cursor | 同上（Agent Plugins 標準 plugin.json） | Cursor Marketplace 申請経路（要件は plugin.md 参照） |
 | OpenCode | `plugins/opencode/` | `opencode plugin add 'github:rebuildup/res#main::path:plugins/opencode'` |
 | pi | ルート `package.json` の `pi` マニフェスト | `pi install git:github.com/rebuildup/res` |
