@@ -31,23 +31,24 @@
 
 ## Release procedure
 
+公開はローカル実行に統一する（#103）。CI は検証・ビルド・配布物生成までを
+担い、crates.io・npm・GitHub Releases への公開処理は認証済みローカル環境から
+行う。CI に公開用認証情報を置かず、Trusted Publishing を前提としない。
+
 1. リリースブランチを `main` にマージし、タグ `vX.Y.Z` を付与して push
 2. `release.yml` が version-check → バイナリビルド（windows x86_64-msvc、
-   linux x86_64-gnu、macOS aarch64/x86_64-darwin）→ GitHub Release 作成
-   まで自動実行する
-3. crates.io への公開:
-   - **初回公開**: ローカルで `cargo login`（API token）後
-     `cargo publish --locked`。トークンは crates.io アカウント設定で発行
-   - **Trusted Publishing（推奨・以降の経路）**: crates.io の crate 設定で
-     GitHub Actions を trusted publisher として登録（repo
-     `rebuildup/res`、workflow `release.yml`）。その後リポジトリ変数
-     `CRATES_IO_PUBLISH=true` を設定すると、タグ push 時に
-     `publish-crates` ジョブが OIDC で自動 publish する
-     （`id-token: write` 権限、トークン不要）
-   - **現状**: `device-resource-utility v0.1.1` を crates.io に公開済み
-     （初回はローカル `cargo publish`）。trusted publisher は未設定の
-     ため `publish-crates` は skip され、公開は手動 `cargo publish`
-     で行う
+   linux x86_64-gnu、macOS aarch64/x86_64-darwin）→ target ごとの artifact
+   upload まで実行する。外部公開は行わない
+3. ローカルで公開（認証済み環境、タグのコミットを checkout して実行）:
+   - GitHub Release: `gh run download <tag の release run id>
+     --repo rebuildup/res` で target 別 artifact を取得し、
+     `gh release create vX.Y.Z --verify-tag <archives>` で公開する
+   - crates.io: `cargo login`（API token、初回のみ）後
+     `cargo publish --locked`
+   - npm（pi パッケージ）: `NPM_TOKEN` を用いた `npm publish`（公開準備が
+     できた時点で実施）
+4. 全チャネルは同一タグ・同一コミットから生成する。チャネル間で
+   バージョンや内容が乖離してはならない
 
 ## Install / update / uninstall
 
