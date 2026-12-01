@@ -40,6 +40,7 @@ older = `stale`; never observed = `unknown`. See `freshness.rs`.
 | `DISK_CRITICAL` | critical | volume `available_bytes` ≤ crit threshold |
 | `DISK_LOW` | warning | volume `available_bytes` ≤ warn threshold |
 | `MEMORY_LOW` | warning/critical | `memory.available_bytes` ≤ thresholds |
+| `WSL_CACHE_RETAINED` | info | WSL guest only: `memory.reclaimable_bytes` ≥ 8 GiB and ≥ 35% of `memory.total_bytes` — retained page cache that WSL2 returns to the host only lazily (Issue #120) |
 | `CPU_SUSTAINED_HIGH` | warning | see below |
 | `DATA_STALE` | warning | newest data observation (`success` or `partial`) older than stale boundary, or no data ever and stale attempts |
 | `COLLECTION_FAILED` | warning | newest attempt outcome = `failed` |

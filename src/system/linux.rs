@@ -108,12 +108,21 @@ fn memory_section() -> Result<MemorySection, String> {
     let pressure_avg10 = fs::read_to_string("/proc/pressure/memory")
         .ok()
         .and_then(|s| parse_psi_avg10(&s));
+    // Reclaimable memory = Buffers + Cached + SReclaimable. On WSL2 the
+    // guest cannot return this to the host on demand; it is the pool
+    // that starves the Windows host when it grows large (Issue #120).
+    let reclaimable_kb = ["Buffers:", "Cached:", "SReclaimable:"]
+        .iter()
+        .filter_map(|key| kb(key))
+        .reduce(|a, b| a.saturating_add(b));
+    let reclaimable_bytes = reclaimable_kb.map(|v| v.saturating_mul(1024));
     Ok(MemorySection {
         total_bytes: total_kb.map(|v| v * 1024),
         available_bytes: avail_kb.map(|v| v * 1024),
         swap_total_bytes: swap_total_kb.map(|v| v * 1024),
         swap_available_bytes: swap_free_kb.map(|v| v * 1024),
         pressure_avg10,
+        reclaimable_bytes,
     })
 }
 

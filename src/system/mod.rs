@@ -50,6 +50,12 @@ pub struct MemorySection {
     pub swap_available_bytes: Option<u64>,
     /// OS-specific pressure indicator (Linux PSI `some avg10`, percent).
     pub pressure_avg10: Option<f64>,
+    /// Reclaimable page cache + buffers (+ slab reclaimable on Linux),
+    /// bytes. Linux-only metric: on WSL2 this memory stays inside the VM
+    /// and is returned to the Windows host only lazily, so a large value
+    /// is the signal behind host-side memory starvation (Issue #120).
+    /// `None` on platforms without an equivalent cheap source.
+    pub reclaimable_bytes: Option<u64>,
 }
 
 /// Result of one system probe. Each section is `None`/empty when the OS

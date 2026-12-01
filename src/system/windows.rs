@@ -85,6 +85,7 @@ fn memory_section() -> Result<MemorySection, String> {
         swap_total_bytes: Some(swap_total),
         swap_available_bytes: Some(swap_avail),
         pressure_avg10: None,
+        reclaimable_bytes: None,
     })
 }
 
