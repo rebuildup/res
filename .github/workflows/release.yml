@@ -69,47 +69,7 @@ jobs:
           name: res-${{ matrix.target }}
           path: dist/
 
-  release:
-    needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: res-*
-          merge-multiple: true
-          path: dist
-      - name: Publish GitHub Release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          cd dist
-          cat > notes.md <<'EOF'
-          Prebuilt binaries for this release. Install via `cargo install device-resource-utility` (crates.io) or download the archive for your target and place `res` on PATH, then run `res setup`.
-
-          ```
-          tar -xzf res-<target>.tar.gz
-          ./res-<target>/res setup
-          ```
-          EOF
-          gh release create "${GITHUB_REF_NAME}" --verify-tag \
-            --title "${GITHUB_REF_NAME}" --notes-file notes.md ./res-*
-
-  publish-crates:
-    # Trusted Publishing (OIDC) — runs only after a crates.io trusted
-    # publisher is configured for this repo/workflow and the repository
-    # variable CRATES_IO_PUBLISH is set to 'true'. Until then the job is
-    # skipped and crates.io publishing stays a manual `cargo publish`.
-    needs: version-check
-    if: vars.CRATES_IO_PUBLISH == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - uses: actions/checkout@v4
-      - uses: jdx/mise-action@v2
-      - name: Publish to crates.io
-        run: cargo publish --locked
+  # Publishing is local-only by policy (#103): this workflow stops at
+  # building distribution artifacts. crates.io / npm / GitHub Releases are
+  # published from an authenticated local environment; CI holds no publish
+  # credentials and Trusted Publishing is not assumed.
