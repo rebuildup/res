@@ -225,7 +225,15 @@ fn batch_for(
 /// `Collector::observe` implementation for the `inventory` category.
 pub fn observe_inventory(
     ctx: &ObserveContext<'_>,
+    db: &Db,
+) -> Result<Vec<ObservationBatch>, ObserveError> {
+    observe_inventory_with(ctx, db, scan::scan_root)
+}
+
+fn observe_inventory_with(
+    ctx: &ObserveContext<'_>,
     _db: &Db,
+    scan_root: impl Fn(&std::path::Path, Instant) -> std::io::Result<ScanOutcome>,
 ) -> Result<Vec<ObservationBatch>, ObserveError> {
     let started = now_ms();
     let roots = expanded_inventory_roots(ctx.config);
@@ -360,7 +368,7 @@ pub fn observe_inventory(
         let slice = ctx.deadline.saturating_duration_since(now) / roots_left;
         let scan_deadline = (now + slice).min(ctx.deadline);
 
-        let outcome = scan::scan_root(path, scan_deadline);
+        let outcome = scan_root(path, scan_deadline);
         let finished = now_ms();
 
         match outcome {
@@ -450,6 +458,7 @@ mod tests {
     use super::*;
     use crate::collector::ObserveContext;
     use crate::config::{Config, InventoryConfig, InventoryRoot};
+    use crate::inventory::scan::{ScanOutcome, ScanStats, SizeInfo};
     use std::path::PathBuf;
 
     fn tmpdir() -> PathBuf {
@@ -583,18 +592,11 @@ mod tests {
     fn huge_root_cannot_starve_later_roots() {
         // A slow first root must not consume the whole shared deadline:
         // fair-share slices guarantee the later root is still measured.
+        // The injected scan consumes exactly the deadline it is given, so
+        // the test does not depend on filesystem speed or entry counts.
         let slow = tmpdir();
         let fast = tmpdir();
-        // Hardlinks create thousands of directory entries cheaply; the
-        // scan stats each one, which exceeds the fair slice. NTFS caps
-        // links per file, so spread them across several blobs.
-        for b in 0..12 {
-            let blob = slow.join(format!("blob{b}.bin"));
-            std::fs::write(&blob, b"x").unwrap();
-            for i in 0..1000 {
-                std::fs::hard_link(&blob, slow.join(format!("f{b}_{i}"))).unwrap();
-            }
-        }
+        let slow_for_scan = slow.clone();
 
         let cfg = cfg_with_roots(vec![
             InventoryRoot {
@@ -606,20 +608,48 @@ mod tests {
                 label: None,
             },
         ]);
+        let db = db();
         let mut ctx = ctx_for(&cfg, 30);
         ctx.deadline = Instant::now() + std::time::Duration::from_millis(200);
-        let batches = observe_inventory(&ctx, &db()).unwrap();
+        let batches = observe_inventory_with(&ctx, &db, move |path, deadline| {
+            if path == slow_for_scan.as_path() {
+                std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
+                Ok(ScanOutcome {
+                    root_total: SizeInfo::default(),
+                    candidates: Vec::new(),
+                    stats: ScanStats {
+                        timed_out: true,
+                        ..Default::default()
+                    },
+                })
+            } else {
+                Ok(ScanOutcome {
+                    root_total: SizeInfo::default(),
+                    candidates: Vec::new(),
+                    stats: ScanStats::default(),
+                })
+            }
+        })
+        .unwrap();
+
         assert_eq!(batches.len(), 2);
+        let slow_batch = batches
+            .iter()
+            .find(|b| b.observation.scope_key == slow.to_string_lossy().as_ref())
+            .expect("slow root batch");
+        assert_eq!(slow_batch.observation.outcome, Outcome::Partial);
+        assert_eq!(
+            slow_batch.observation.error_code.as_deref(),
+            Some("deadline_exceeded")
+        );
+
         let fast_batch = batches
             .iter()
             .find(|b| b.observation.scope_key == fast.to_string_lossy().as_ref())
             .expect("fast root batch");
-        // Without fair-share the slow root could eat the entire 400ms
+        // Without fair-share the slow root could sleep until the whole run
         // deadline and the fast root would get deadline_exhausted.
-        assert_ne!(
-            fast_batch.observation.error_code.as_deref(),
-            Some("deadline_exhausted")
-        );
+        assert_eq!(fast_batch.observation.error_code, None);
         assert_eq!(fast_batch.observation.outcome, Outcome::Success);
         std::fs::remove_dir_all(&slow).unwrap();
         std::fs::remove_dir_all(&fast).unwrap();
