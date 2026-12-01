@@ -752,21 +752,16 @@ impl Db {
         min_apparent_bytes: i64,
         top: usize,
     ) -> StorageResult<InventoryLargeSummary> {
-        let (count, total): (i64, Option<i64>) = self
-            .conn
-            .query_row(
-                "SELECT count(*), sum(apparent_bytes) FROM storage_inventory
-                 WHERE observation_id=?1 AND category=?2
-                   AND apparent_bytes>=?3",
-                params![observation_id, category, min_apparent_bytes],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .map_err(StorageError::from)?;
+        // One statement so count/total/top rows share a single read
+        // snapshot — a retention delete between two SELECTs could
+        // otherwise leave count > 0 with empty top_rows.
         let mut stmt = self
             .conn
             .prepare(
                 "SELECT root_key, path, category, apparent_bytes,
-                        allocated_bytes, size_quality, last_modified_at
+                        allocated_bytes, size_quality, last_modified_at,
+                        COUNT(*) OVER () AS total_count,
+                        SUM(apparent_bytes) OVER () AS total_bytes
                  FROM storage_inventory
                  WHERE observation_id=?1 AND category=?2
                    AND apparent_bytes>=?3
@@ -774,27 +769,38 @@ impl Db {
                  LIMIT ?4",
             )
             .map_err(StorageError::from)?;
-        let top_rows = stmt
+        let mut top_rows = Vec::new();
+        let mut count = 0u64;
+        let mut total = 0i64;
+        let rows = stmt
             .query_map(
                 params![observation_id, category, min_apparent_bytes, top as i64],
                 |r| {
-                    Ok(InventoryRow {
-                        root_key: r.get(0)?,
-                        path: r.get(1)?,
-                        category: r.get(2)?,
-                        apparent_bytes: r.get(3)?,
-                        allocated_bytes: r.get(4)?,
-                        size_quality: r.get(5)?,
-                        last_modified_at: r.get(6)?,
-                    })
+                    Ok((
+                        InventoryRow {
+                            root_key: r.get(0)?,
+                            path: r.get(1)?,
+                            category: r.get(2)?,
+                            apparent_bytes: r.get(3)?,
+                            allocated_bytes: r.get(4)?,
+                            size_quality: r.get(5)?,
+                            last_modified_at: r.get(6)?,
+                        },
+                        r.get::<_, i64>(7)? as u64,
+                        r.get::<_, Option<i64>>(8)?.unwrap_or(0),
+                    ))
                 },
             )
-            .map_err(StorageError::from)?
-            .collect::<Result<Vec<_>, _>>()
             .map_err(StorageError::from)?;
+        for row in rows {
+            let (entry, c, t) = row.map_err(StorageError::from)?;
+            count = c;
+            total = t;
+            top_rows.push(entry);
+        }
         Ok(InventoryLargeSummary {
-            count: count as u64,
-            apparent_bytes_total: total.unwrap_or(0),
+            count,
+            apparent_bytes_total: total,
             top_rows,
         })
     }
