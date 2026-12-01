@@ -5,7 +5,7 @@ use rusqlite::Connection;
 use super::StorageResult;
 
 /// On-disk schema version. Bump on any DDL change; migrations are additive.
-pub const SCHEMA_VERSION: u32 = 3;
+pub const SCHEMA_VERSION: u32 = 4;
 
 const SCHEMA_V1: &str = "
 CREATE TABLE IF NOT EXISTS environment (
@@ -152,6 +152,31 @@ CREATE TABLE IF NOT EXISTS interface_snapshot (
 CREATE INDEX IF NOT EXISTS idx_interface_obs ON interface_snapshot (observation_id);
 ";
 
+/// v4: read-path performance + stored WSL→Windows host capacity
+/// (Issue #102, REQ-WSL-02/03/04).
+/// - `observation_id` indexes on `samples`, `storage_inventory`, and
+///   `connectivity`: read commands fetch rows per observation, and
+///   without these every lookup was a full table scan.
+/// - `wsl_host_state`: single-row snapshot written by the WSL system
+///   collector; read commands replay it and never spawn `res.exe`.
+const SCHEMA_V4: &str = "
+CREATE INDEX IF NOT EXISTS idx_samples_observation
+    ON samples (observation_id);
+CREATE INDEX IF NOT EXISTS idx_inventory_observation
+    ON storage_inventory (observation_id);
+CREATE INDEX IF NOT EXISTS idx_connectivity_observation
+    ON connectivity (observation_id);
+
+CREATE TABLE IF NOT EXISTS wsl_host_state (
+    id           INTEGER PRIMARY KEY CHECK (id = 1),
+    status       TEXT NOT NULL,
+    reason       TEXT,
+    volumes_json TEXT NOT NULL,
+    vhdx_json    TEXT NOT NULL,
+    fetched_at   INTEGER NOT NULL
+);
+";
+
 /// Apply pending migrations. Writer connections only.
 pub(crate) fn migrate(conn: &Connection) -> StorageResult<()> {
     conn.execute_batch(SCHEMA_V1)
@@ -159,6 +184,8 @@ pub(crate) fn migrate(conn: &Connection) -> StorageResult<()> {
     conn.execute_batch(SCHEMA_V2)
         .map_err(|e| super::StorageError::Migration(e.to_string()))?;
     conn.execute_batch(SCHEMA_V3)
+        .map_err(|e| super::StorageError::Migration(e.to_string()))?;
+    conn.execute_batch(SCHEMA_V4)
         .map_err(|e| super::StorageError::Migration(e.to_string()))?;
     // SQLite has no ADD COLUMN IF NOT EXISTS; check first.
     let has_cpu_time: bool = conn

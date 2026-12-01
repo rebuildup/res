@@ -178,27 +178,81 @@ fn print_findings(findings: &[Finding]) {
     }
 }
 
-/// HOST_CAPACITY_UNKNOWN (REQ-WSL-02/03, AT-17): emitted directly by
-/// read commands on WSL — it reflects a live interop call, not stored
-/// data, so it does not belong in `diagnostics::evaluate`.
-fn host_capacity_finding(cap: &crate::wsl::HostCapacity, now: i64) -> Option<Finding> {
-    let reason = cap.unknown_reason()?;
+/// Stored WSL→Windows host capacity view (Issue #102). Read commands
+/// replay the collector's snapshot — they never spawn `res.exe`, never
+/// wait on interop, and report stored staleness instead.
+struct HostView {
+    cap: crate::wsl::HostCapacity,
+    /// WSL-side collection time of the stored snapshot.
+    fetched_at: Option<i64>,
+    freshness: Freshness,
+}
+
+/// Rebuild the host-capacity view from the stored `wsl_host_state` row.
+/// Returns `None` on non-WSL platforms. Missing/stale/unavailable state
+/// still produces a view so callers can emit `HOST_CAPACITY_UNKNOWN`
+/// immediately from local data.
+fn stored_host_capacity(db: &Db, cfg: &Config, now: i64) -> StorageResult<Option<HostView>> {
+    if !crate::paths::is_wsl() {
+        return Ok(None);
+    }
+    let interval_s = interval_seconds(cfg, Category::System);
+    let Some(row) = db.wsl_host_state()? else {
+        return Ok(Some(HostView {
+            cap: crate::wsl::HostCapacity::Unavailable {
+                reason: "windows host capacity not yet collected".to_string(),
+            },
+            fetched_at: None,
+            freshness: Freshness::Unknown,
+        }));
+    };
+    let volumes: Vec<crate::wsl::WinVolume> =
+        serde_json::from_str(&row.volumes_json).unwrap_or_default();
+    let vhdx: crate::wsl::VhdxCorrelation =
+        serde_json::from_str(&row.vhdx_json).unwrap_or_default();
+    let cap = if row.status == "ok" {
+        crate::wsl::HostCapacity::Volumes { volumes, vhdx }
+    } else {
+        crate::wsl::HostCapacity::Unavailable {
+            reason: row
+                .reason
+                .clone()
+                .unwrap_or_else(|| "windows host capacity unavailable".to_string()),
+        }
+    };
+    Ok(Some(HostView {
+        cap,
+        fetched_at: Some(row.fetched_at),
+        freshness: classify(Some(row.fetched_at), interval_s, now),
+    }))
+}
+
+/// HOST_CAPACITY_UNKNOWN (REQ-WSL-02/03, AT-17): derived from the stored
+/// host snapshot — still emitted by read commands rather than
+/// `diagnostics::evaluate`, but now reflecting collected data, not a
+/// live interop call. Stale stored data also surfaces as unknown.
+fn host_capacity_finding(view: &HostView, now: i64) -> Option<Finding> {
+    let mut reason = view.cap.unknown_reason();
+    if view.freshness == Freshness::Stale {
+        reason = Some(match reason {
+            Some(r) => format!("{r} (stale)"),
+            None => "stored host capacity is stale".to_string(),
+        });
+    }
+    let reason = reason?;
     Some(Finding::new(
         "HOST_CAPACITY_UNKNOWN",
         diagnostics::Severity::Warning,
         "windows-host",
-        now,
-        Freshness::Fresh,
-        serde_json::json!({ "reason": reason }),
+        view.fetched_at.unwrap_or(now),
+        view.freshness,
+        serde_json::json!({
+            "reason": reason,
+            "fetched_at": view.fetched_at,
+        }),
         format!("windows host capacity unknown: {reason}"),
         Some("res disk".to_string()),
     ))
-}
-
-/// Reference Windows host capacity when running under WSL (REQ-WSL-02).
-/// Returns `None` on non-WSL platforms.
-fn host_capacity() -> Option<crate::wsl::HostCapacity> {
-    crate::paths::is_wsl().then(crate::wsl::query_host_capacity)
 }
 
 /// Live capacity/failsafe snapshot for `status`/`context` (REQ-DATA-16,
@@ -313,10 +367,11 @@ pub fn run_status(json: bool) -> AppResult<ExitCode> {
     let categories = category_statuses(&db, &cfg, now).map_err(storage_failure)?;
     let capacity = capacity_status(&dirs, &cfg);
     let mut findings = diagnostics::evaluate(&db, &cfg, now);
-    // WSL: reference Windows host capacity on demand; failure surfaces
-    // as HOST_CAPACITY_UNKNOWN without failing the command (AT-17).
-    if let Some(cap) = host_capacity()
-        && let Some(f) = host_capacity_finding(&cap, now)
+    // WSL: replay the stored Windows host capacity; unavailable or
+    // stale state surfaces as HOST_CAPACITY_UNKNOWN without failing
+    // the command (AT-17).
+    if let Some(view) = stored_host_capacity(&db, &cfg, now).map_err(storage_failure)?
+        && let Some(f) = host_capacity_finding(&view, now)
     {
         findings.push(f);
     }
@@ -429,8 +484,8 @@ pub(crate) fn build_context(
     let categories = category_statuses(db, cfg, now)?;
     let capacity = capacity_status(dirs, cfg);
     let mut findings = diagnostics::evaluate(db, cfg, now);
-    if let Some(cap) = host_capacity()
-        && let Some(f) = host_capacity_finding(&cap, now)
+    if let Some(view) = stored_host_capacity(db, cfg, now)?
+        && let Some(f) = host_capacity_finding(&view, now)
     {
         findings.push(f);
     }
@@ -506,7 +561,7 @@ pub(crate) fn build_context(
     for st in &inv_states {
         let obs = db.latest_data_observation(Category::Inventory, &st.scope_key)?;
         let Some(o) = obs else { continue };
-        let rows = db.inventory_snapshots(&o.observation_id)?;
+        let rows = db.inventory_snapshots_top(&o.observation_id, CONTEXT_INVENTORY_TOP)?;
         let entries = rows
             .iter()
             .take(CONTEXT_INVENTORY_TOP)
@@ -749,11 +804,13 @@ fn inventory_root_view(
     let obs = db.latest_data_observation(Category::Inventory, &st.scope_key)?;
     let (entries_total, entries, samples, observed_at, outcome, obs_id) = match &obs {
         Some(o) => {
-            let rows = db.inventory_snapshots(&o.observation_id)?;
+            // COUNT + LIMIT instead of loading every stored row just to
+            // count them and show the top N (Issue #102).
+            let total = db.inventory_snapshot_count(&o.observation_id)? as usize;
+            let rows = db.inventory_snapshots_top(&o.observation_id, top)?;
             let samples = db.samples_of_observation(&o.observation_id)?;
             let views = rows
                 .iter()
-                .take(top)
                 .map(|e| InventoryEntryView {
                     path: crate::output::sanitize_field(&e.path),
                     category: crate::output::sanitize_field(&e.category),
@@ -764,7 +821,7 @@ fn inventory_root_view(
                 })
                 .collect();
             (
-                rows.len(),
+                total,
                 views,
                 samples,
                 Some(o.finished_at),
@@ -864,32 +921,40 @@ pub fn run_disk(json: bool, args: &DiskArgs) -> AppResult<ExitCode> {
         );
     }
 
-    // WSL host reference (REQ-WSL-02/03): Windows-side volumes plus VHDX
-    // backing correlation, each with the Windows side's own observed_at.
-    let host = host_capacity();
-    let host_json = host.as_ref().map(|c| match c {
-        crate::wsl::HostCapacity::NotApplicable => serde_json::json!({"status": "not_applicable"}),
-        crate::wsl::HostCapacity::Unavailable { reason } => {
-            serde_json::json!({"status": "unavailable", "reason": reason})
-        }
-        crate::wsl::HostCapacity::Volumes { volumes, vhdx } => serde_json::json!({
-            "status": "ok",
-            "source": "res.exe disk --json",
-            "volumes": volumes.iter().map(|v| serde_json::json!({
-                "mount_point": v.mount_point,
-                "fs_type": v.fs_type,
-                "total_bytes": v.total_bytes,
-                "available_bytes": v.available_bytes,
-                "used_bytes": v.used_bytes,
-                "observed_at": v.observed_at,
-            })).collect::<Vec<_>>(),
-            "vhdx": {
-                "base_path": vhdx.base_path,
-                "backing_mount_point": vhdx.backing_mount_point,
-                "correlated": vhdx.correlated,
-                "reason": vhdx.reason,
-            },
-        }),
+    // WSL host reference (REQ-WSL-02/03): replay the stored Windows-side
+    // snapshot — volumes plus VHDX backing correlation, each with the
+    // Windows side's own observed_at and the WSL-side fetch time.
+    let host = stored_host_capacity(&db, &cfg, now).map_err(storage_failure)?;
+    let host_json = host.as_ref().map(|h| {
+        let mut v = match &h.cap {
+            crate::wsl::HostCapacity::NotApplicable => {
+                serde_json::json!({"status": "not_applicable"})
+            }
+            crate::wsl::HostCapacity::Unavailable { reason } => {
+                serde_json::json!({"status": "unavailable", "reason": reason})
+            }
+            crate::wsl::HostCapacity::Volumes { volumes, vhdx } => serde_json::json!({
+                "status": "ok",
+                "source": "collection",
+                "volumes": volumes.iter().map(|v| serde_json::json!({
+                    "mount_point": v.mount_point,
+                    "fs_type": v.fs_type,
+                    "total_bytes": v.total_bytes,
+                    "available_bytes": v.available_bytes,
+                    "used_bytes": v.used_bytes,
+                    "observed_at": v.observed_at,
+                })).collect::<Vec<_>>(),
+                "vhdx": {
+                    "base_path": vhdx.base_path,
+                    "backing_mount_point": vhdx.backing_mount_point,
+                    "correlated": vhdx.correlated,
+                    "reason": vhdx.reason,
+                },
+            }),
+        };
+        v["fetched_at"] = serde_json::json!(h.fetched_at);
+        v["freshness"] = serde_json::to_value(h.freshness).unwrap_or(serde_json::Value::Null);
+        v
     });
 
     let data = serde_json::json!({
@@ -912,8 +977,8 @@ pub fn run_disk(json: bool, args: &DiskArgs) -> AppResult<ExitCode> {
                 )
         })
         .collect::<Vec<_>>();
-    if let Some(cap) = &host
-        && let Some(f) = host_capacity_finding(cap, now)
+    if let Some(view) = &host
+        && let Some(f) = host_capacity_finding(view, now)
     {
         findings.push(f);
     }
@@ -1005,9 +1070,11 @@ pub fn run_disk(json: bool, args: &DiskArgs) -> AppResult<ExitCode> {
     } else {
         println!("\nstorage inventory: (no scan roots — configure [[inventory.roots]])");
     }
-    // Windows host reference section (WSL only, REQ-WSL-03).
-    if let Some(crate::wsl::HostCapacity::Volumes { volumes, vhdx }) = &host {
-        println!("\nwindows host (via res.exe, separate observation time):");
+    // Windows host reference section (WSL only, REQ-WSL-03): stored
+    // snapshot, separate observation time on the Windows side.
+    let host_cap = host.as_ref().map(|h| &h.cap);
+    if let Some(crate::wsl::HostCapacity::Volumes { volumes, vhdx }) = host_cap {
+        println!("\nwindows host (stored, separate observation time):");
         for v in volumes {
             let avail = v
                 .available_bytes
@@ -1038,7 +1105,7 @@ pub fn run_disk(json: bool, args: &DiskArgs) -> AppResult<ExitCode> {
                 crate::output::sanitize_field(vhdx.reason.as_deref().unwrap_or("unresolved"))
             ),
         }
-    } else if let Some(crate::wsl::HostCapacity::Unavailable { reason }) = &host {
+    } else if let Some(crate::wsl::HostCapacity::Unavailable { reason }) = host_cap {
         println!(
             "\nwindows host: capacity unknown ({})",
             crate::output::sanitize_field(reason)

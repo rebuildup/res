@@ -5,11 +5,14 @@
 //! - WSL and Windows keep separate SQLite databases by construction
 //!   (`paths::resolve_dirs`); this module never opens the other side's
 //!   DB and never triggers measurement there (REQ-WSL-01/02/04).
-//! - When running under WSL, host capacity is referenced on demand by
-//!   invoking the Windows-side `res.exe disk --json` (a pure read on
-//!   the Windows side) under an independent short deadline. Missing,
-//!   timed-out, or failing `res.exe` yields `HOST_CAPACITY_UNKNOWN`
-//!   while local state stays fully usable (REQ-WSL-02, AT-17).
+//! - When running under WSL, the *collector* references Windows-side
+//!   stored state by invoking the Windows-side `res.exe disk --json`
+//!   (a pure read on the Windows side) under its own bounded deadline
+//!   and stores the result in the local DB (Issue #102). Read commands
+//!   replay the stored snapshot — they never spawn processes or wait on
+//!   interop. Missing, timed-out, or failing `res.exe` yields a stored
+//!   `HOST_CAPACITY_UNKNOWN` state while local state stays fully usable
+//!   (REQ-WSL-02, AT-17).
 //! - The WSL virtual disk's physical backing volume is resolved from
 //!   the real VHDX location (registry `Lxss\BasePath`), never from a
 //!   fixed drive assumption; unresolvable placement is reported
@@ -21,11 +24,16 @@ use std::io;
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
-/// Independent deadline for each Windows-side interop call (REQ-WSL-02).
-pub const HOST_QUERY_TIMEOUT: Duration = Duration::from_millis(1000);
+use serde::{Deserialize, Serialize};
+
+/// Deadline for each Windows-side interop call during collection
+/// (Issue #102). Fetching happens on the periodic collector, not the
+/// read path, so the budget can cover a cold `res.exe` start; reads
+/// never wait on it.
+pub const HOST_COLLECT_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// One Windows volume as reported by `res.exe disk --json`.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct WinVolume {
     pub mount_point: String,
     pub fs_type: Option<String>,
@@ -38,7 +46,7 @@ pub struct WinVolume {
 }
 
 /// VHDX backing-volume correlation (REQ-WSL-03).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct VhdxCorrelation {
     /// Registered distro base path containing `ext4.vhdx`, if found.
     pub base_path: Option<String>,
@@ -225,7 +233,7 @@ fn vhdx_base_path() -> Result<String, String> {
             r"HKCU\Software\Microsoft\Windows\CurrentVersion\Lxss",
             "/s",
         ],
-        HOST_QUERY_TIMEOUT,
+        HOST_COLLECT_TIMEOUT,
     )
     .map_err(|e| format!("reg.exe failed: {e}"))?;
     if timed_out {
@@ -258,14 +266,16 @@ fn vhdx_base_path() -> Result<String, String> {
 }
 
 /// Reference the Windows host's stored state from inside WSL.
-/// Never measures anything on the Windows side (REQ-WSL-02/04).
+/// Called only by the collector (Issue #102): read commands replay the
+/// stored result instead. Never measures anything on the Windows side
+/// (REQ-WSL-02/04).
 pub fn query_host_capacity() -> HostCapacity {
     if !crate::paths::is_wsl() {
         return HostCapacity::NotApplicable;
     }
     let exe = exe_name();
     let (code, stdout, stderr, timed_out) =
-        match run_deadline(&exe, &["disk", "--json"], HOST_QUERY_TIMEOUT) {
+        match run_deadline(&exe, &["disk", "--json"], HOST_COLLECT_TIMEOUT) {
             Ok(r) => r,
             Err(e) => {
                 return HostCapacity::Unavailable {
@@ -275,7 +285,10 @@ pub fn query_host_capacity() -> HostCapacity {
         };
     if timed_out {
         return HostCapacity::Unavailable {
-            reason: format!("{exe} timed out after {}ms", HOST_QUERY_TIMEOUT.as_millis()),
+            reason: format!(
+                "{exe} timed out after {}ms",
+                HOST_COLLECT_TIMEOUT.as_millis()
+            ),
         };
     }
     if code != Some(0) {
@@ -315,6 +328,31 @@ pub fn query_host_capacity() -> HostCapacity {
     }
 
     HostCapacity::Volumes { volumes, vhdx }
+}
+
+/// Convert a fetch result into the storable batch entry (Issue #102).
+/// `None` for `NotApplicable` — non-WSL runs store nothing.
+pub fn host_capacity_entry(
+    cap: &HostCapacity,
+    fetched_at: i64,
+) -> Option<crate::storage::WslHostEntry> {
+    match cap {
+        HostCapacity::NotApplicable => None,
+        HostCapacity::Unavailable { reason } => Some(crate::storage::WslHostEntry {
+            status: "unavailable".to_string(),
+            reason: Some(reason.clone()),
+            volumes_json: "[]".to_string(),
+            vhdx_json: "{}".to_string(),
+            fetched_at,
+        }),
+        HostCapacity::Volumes { volumes, vhdx } => Some(crate::storage::WslHostEntry {
+            status: "ok".to_string(),
+            reason: None,
+            volumes_json: serde_json::to_string(volumes).unwrap_or_else(|_| "[]".to_string()),
+            vhdx_json: serde_json::to_string(vhdx).unwrap_or_else(|_| "{}".to_string()),
+            fetched_at,
+        }),
+    }
 }
 
 #[cfg(test)]
@@ -386,6 +424,53 @@ HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Lxss\\{b}
         );
         assert!(backing_volume("E:\\nope", &vols).is_none());
         assert!(backing_volume("relative/path", &vols).is_none());
+    }
+
+    #[test]
+    fn host_capacity_entry_maps_variants() {
+        // Non-WSL stores nothing.
+        assert!(host_capacity_entry(&HostCapacity::NotApplicable, 1).is_none());
+
+        let e = host_capacity_entry(
+            &HostCapacity::Unavailable {
+                reason: "res.exe timed out".into(),
+            },
+            42,
+        )
+        .unwrap();
+        assert_eq!(e.status, "unavailable");
+        assert_eq!(e.reason.as_deref(), Some("res.exe timed out"));
+        assert_eq!(e.fetched_at, 42);
+
+        let vols = vec![WinVolume {
+            mount_point: "C:\\".into(),
+            fs_type: Some("NTFS".into()),
+            total_bytes: Some(100),
+            available_bytes: Some(40),
+            used_bytes: Some(60),
+            observed_at: Some(7),
+        }];
+        let vhdx = VhdxCorrelation {
+            correlated: true,
+            backing_mount_point: Some("C:\\".into()),
+            ..Default::default()
+        };
+        let e = host_capacity_entry(
+            &HostCapacity::Volumes {
+                volumes: vols,
+                vhdx,
+            },
+            43,
+        )
+        .unwrap();
+        assert_eq!(e.status, "ok");
+        // Round-trips through the stored JSON shapes.
+        let back: Vec<WinVolume> = serde_json::from_str(&e.volumes_json).unwrap();
+        assert_eq!(back[0].mount_point, "C:\\");
+        assert_eq!(back[0].observed_at, Some(7));
+        let v: VhdxCorrelation = serde_json::from_str(&e.vhdx_json).unwrap();
+        assert!(v.correlated);
+        assert_eq!(v.backing_mount_point.as_deref(), Some("C:\\"));
     }
 
     #[test]

@@ -223,9 +223,9 @@ MUST NOT（出典: 第3稿 8.2 章）。
 | ID | 要求 | 規範 | 出典 |
 | --- | --- | --- | --- |
 | REQ-WSL-01 | Windows ホストと WSL 環境の SQLite DB は分離。双方の OS から同一 WAL DB を直接開く方式は禁止 MUST NOT | MUST | 19 章 |
-| REQ-WSL-02 | WSL から Windows 側状態が必要な場合、Windows 側 CLI を Windows 実行ファイルとして呼ぶ方式を第一候補（例: `res.exe status --json`）。新規計測を発生させない。**WSL からの `res.exe` 呼び出しには独立した短い実行期限（初期値 1000ms）を設け、未導入・タイムアウト・エラー時は `HOST_CAPACITY_UNKNOWN` を出力しつつ WSL 自身の状態取得は正常終了（終了コード 0）させる**（レビュー指摘 5） | MUST | 19 章 + R5 |
+| REQ-WSL-02 | WSL から Windows 側状態が必要な場合、Windows 側 CLI を Windows 実行ファイルとして呼ぶ方式を第一候補（例: `res.exe status --json`）。新規計測を発生させない。**`res.exe` 呼び出しは WSL 側 Collector の定期収集時にのみ行い、読み取りコマンドはプロセス起動・接続待機を行わず保存済み結果を返す。収集時の各 interop 呼び出しには独立した実行期限を設け（初期値 20 秒）、未導入・タイムアウト・エラー時は `HOST_CAPACITY_UNKNOWN` を出力しつつ WSL 自身の状態取得は正常終了（終了コード 0）させる**（レビュー指摘 5、Issue #102 で収集側フェッチへ改訂） | MUST | 19 章 + R5 |
 | REQ-WSL-03 | 区別する: WSL ゲスト FS 容量・仮想ディスク容量上限・ホスト上 VHDX サイズ・VHDX が存在する物理ボリューム空き容量。固定的に C ドライブを対象とせず実際の VHDX 配置に基づく。配置情報を取得不能なら Windows 側容量を正しく関連付けられないことを明示 | MUST | 19 章 |
-| REQ-WSL-04 | Windows 側が保持する物理ホスト情報を WSL 側 Collector が独自に定期取得し直さない。必要時は Windows 側正本を参照。WSL 側と Windows 側の観測情報は別々の取得時刻を保持 | MUST | 19 章 |
+| REQ-WSL-04 | Windows 側が保持する物理ホスト情報を WSL 側 Collector が独自に計測し直さない。Collector は Windows 側正本の読み取り専用 CLI 経由で定期的に参照し、結果を WSL 側 DB に保存する。WSL 側と Windows 側の観測情報は別々の取得時刻を保持 | MUST | 19 章 |
 | REQ-WSL-05 | WSL 観測継続のためだけに停止中の WSL インスタンスを Windows 側から強制起動しない。WSL 非稼働期間は観測欠落として扱う | MUST | 19 章 |
 
 ---
