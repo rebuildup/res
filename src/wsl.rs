@@ -169,42 +169,61 @@ fn parse_disk_json(stdout: &str) -> Option<Vec<WinVolume>> {
     Some(out)
 }
 
-/// Parse `reg.exe query ... Lxss /s` output into (distro, base_path)
-/// pairs. Values may contain spaces; `splitn` keeps them intact.
-fn parse_lxss_registry(stdout: &str) -> Vec<(String, String)> {
+/// One `Lxss\{guid}` registry block relevant to VHDX correlation.
+struct LxssDistro {
+    name: String,
+    base_path: String,
+    /// `DefaultUid` REG_DWORD — used to identify our own distro when
+    /// `WSL_DISTRO_NAME` is absent (e.g. systemd --user services).
+    default_uid: Option<u32>,
+}
+
+/// Parse `reg.exe query ... Lxss /s` output into distro entries.
+/// Values may contain spaces; `splitn` keeps them intact.
+fn parse_lxss_registry(stdout: &str) -> Vec<LxssDistro> {
     let mut out = Vec::new();
-    let mut distro: Option<String> = None;
+    let mut name: Option<String> = None;
     let mut base: Option<String> = None;
-    let flush = |distro: &mut Option<String>,
+    let mut uid: Option<u32> = None;
+    let flush = |name: &mut Option<String>,
                  base: &mut Option<String>,
-                 out: &mut Vec<(String, String)>| {
-        if let (Some(d), Some(b)) = (distro.take(), base.take()) {
-            out.push((d, b));
+                 uid: &mut Option<u32>,
+                 out: &mut Vec<LxssDistro>| {
+        if let (Some(n), Some(b)) = (name.take(), base.take()) {
+            out.push(LxssDistro {
+                name: n,
+                base_path: b,
+                default_uid: uid.take(),
+            });
         } else {
-            *distro = None;
+            *name = None;
             *base = None;
+            *uid = None;
         }
     };
     for line in stdout.lines() {
         if line.starts_with("HKEY_") {
-            flush(&mut distro, &mut base, &mut out);
+            flush(&mut name, &mut base, &mut uid, &mut out);
             continue;
         }
         let mut parts = line.split_whitespace();
-        let (Some(name), Some(kind)) = (parts.next(), parts.next()) else {
+        let (Some(key), Some(kind)) = (parts.next(), parts.next()) else {
             continue;
         };
-        if kind != "REG_SZ" {
-            continue;
-        }
         let value = parts.collect::<Vec<_>>().join(" ");
-        if name.eq_ignore_ascii_case("DistributionName") {
-            distro = Some(value);
-        } else if name.eq_ignore_ascii_case("BasePath") {
+        if key.eq_ignore_ascii_case("DistributionName") && kind == "REG_SZ" {
+            name = Some(value);
+        } else if key.eq_ignore_ascii_case("BasePath") && kind == "REG_SZ" {
             base = Some(value);
+        } else if key.eq_ignore_ascii_case("DefaultUid") && kind == "REG_DWORD" {
+            uid = value
+                .strip_prefix("0x")
+                .or_else(|| value.strip_prefix("0X"))
+                .and_then(|h| u32::from_str_radix(h, 16).ok())
+                .or_else(|| value.parse::<u32>().ok());
         }
     }
-    flush(&mut distro, &mut base, &mut out);
+    flush(&mut name, &mut base, &mut uid, &mut out);
     out
 }
 
@@ -221,6 +240,19 @@ fn backing_volume<'a>(base_path: &str, volumes: &'a [WinVolume]) -> Option<&'a W
             .trim_end_matches('\\')
             .eq_ignore_ascii_case(&want)
     })
+}
+
+/// Current process uid for Lxss `DefaultUid` matching. `u32::MAX` on
+/// non-Unix targets where the fallback can never match.
+#[cfg(unix)]
+fn own_uid() -> u32 {
+    // SAFETY: getuid has no preconditions and cannot fail.
+    unsafe { libc::getuid() }
+}
+
+#[cfg(not(unix))]
+fn own_uid() -> u32 {
+    u32::MAX
 }
 
 /// Resolve the VHDX base path for this WSL distro via `reg.exe`.
@@ -250,18 +282,28 @@ fn vhdx_base_path() -> Result<String, String> {
     let picked = match &distro {
         Some(name) => entries
             .iter()
-            .find(|(d, _)| d.eq_ignore_ascii_case(name))
+            .find(|e| e.name.eq_ignore_ascii_case(name))
             .or_else(|| entries.first()),
         None => {
             if entries.len() == 1 {
                 entries.first()
             } else {
-                None
+                // `WSL_DISTRO_NAME` is absent in service contexts
+                // (e.g. systemd --user units). Fall back to the
+                // registry DefaultUid when it identifies exactly one
+                // distro; otherwise stay ambiguous rather than risk
+                // correlating the wrong VHDX.
+                let uid = own_uid();
+                let mut matches = entries.iter().filter(|e| e.default_uid == Some(uid));
+                match (matches.next(), matches.next()) {
+                    (Some(e), None) => Some(e),
+                    _ => None,
+                }
             }
         }
     };
     picked
-        .map(|(_, b)| b.clone())
+        .map(|e| e.base_path.clone())
         .ok_or_else(|| "no matching Lxss distro registration".to_string())
 }
 
@@ -384,16 +426,20 @@ mod tests {
 HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Lxss\\{a}
     DistributionName    REG_SZ    Ubuntu
     BasePath    REG_SZ    C:\\Users\\me\\AppData\\Local\\Packages\\X\\LocalState
+    DefaultUid    REG_DWORD    0x3e8
     Flags    REG_DWORD    0xf
 HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Lxss\\{b}
     DistributionName    REG_SZ    Debian
     BasePath    REG_SZ    D:\\wsl\\debian
+    DefaultUid    REG_DWORD    0x0
 ";
         let entries = parse_lxss_registry(text);
         assert_eq!(entries.len(), 2);
-        assert_eq!(entries[0].0, "Ubuntu");
-        assert!(entries[0].1.contains("LocalState"));
-        assert_eq!(entries[1].1, "D:\\wsl\\debian");
+        assert_eq!(entries[0].name, "Ubuntu");
+        assert!(entries[0].base_path.contains("LocalState"));
+        assert_eq!(entries[0].default_uid, Some(1000));
+        assert_eq!(entries[1].base_path, "D:\\wsl\\debian");
+        assert_eq!(entries[1].default_uid, Some(0));
     }
 
     #[test]
