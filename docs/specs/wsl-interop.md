@@ -13,28 +13,37 @@ WAL database; there is no shared-file access path.
 
 ## Host reference via `res.exe` (REQ-WSL-02)
 
-When `paths::is_wsl()` is true, `res status` and `res disk` reference
-Windows-side stored state on demand:
+Fetching Windows-side state happens **on the collection side**, never
+on the read path (Issue #102):
 
-```
-res.exe disk --json        # env override: RES_WINDOWS_EXE
-```
-
-- `res.exe` is resolved through the WSL interop PATH; no fixed install
-  path is assumed.
-- Each interop call has an independent 1000 ms deadline
-  (`wsl::HOST_QUERY_TIMEOUT`); the child is killed on expiry.
-- The call is a pure read on the Windows side (`disk` opens a query
+- The WSL `system` collector calls `wsl::query_host_capacity()`, which
+  invokes `res.exe disk --json` (env override: `RES_WINDOWS_EXE`;
+  resolved through the WSL interop PATH — no fixed install path) and
+  `reg.exe query ... Lxss /s` for VHDX placement.
+- Each interop call has its own bounded deadline
+  (`wsl::HOST_COLLECT_TIMEOUT`, 20 s); the child is killed on expiry.
+  This budget is independent of the system measurement deadline
+  (`deadline_seconds`), which is evaluated before the fetch — per
+  REQ-PERF-01 the WSL→Windows exe launch is measured separately from
+  local collection.
+- The Windows-side call is a pure read (`disk` opens a query
   connection only) — it never triggers measurement, collection, or
   schema changes (REQ-CLI-01 preserved across the boundary).
-- Missing binary, timeout, non-zero exit, or unparseable output →
-  `HostCapacity::Unavailable`; the command still exits 0 and reports a
-  `HOST_CAPACITY_UNKNOWN` finding (warning) with the reason. WSL-local
-  state is unaffected (AT-17).
-- Nothing is cached or stored: every read re-references the Windows
-  canonical, and the Windows volumes keep their own `observed_at`,
-  distinct from WSL-side timestamps (REQ-WSL-04). The WSL collector
-  never re-measures host physical resources on a schedule.
+- The result is stored in the single-row `wsl_host_state` table
+  (schema v4) inside the same observation commit: `status`
+  (`ok`/`unavailable`), `reason`, `volumes_json`, `vhdx_json`, and
+  `fetched_at` (the WSL-side collection time).
+
+**Read commands never spawn processes or wait on connections.** `res
+status`, `res disk`, `res context`, and agent hooks replay the stored
+row only:
+
+- stored `ok` → `data.wsl_host.status = "ok"` with the stored volumes
+  and VHDX correlation, plus `fetched_at`/`freshness`;
+- stored `unavailable`, never-collected, or stale (older than the
+  system stale boundary) → local data returns immediately and a
+  `HOST_CAPACITY_UNKNOWN` finding (warning) carries the stored reason;
+  the command still exits 0 (AT-17).
 
 ## VHDX backing correlation (REQ-WSL-03)
 
@@ -44,17 +53,18 @@ The four capacity notions stay distinct in output:
 2. Virtual disk size limit — not separately measured; not conflated.
 3. Host VHDX file size — not measured by `res`; the *location* is what
    matters for correlation.
-4. Physical volume free space backing the VHDX — resolved as follows:
+4. Physical volume free space backing the VHDX — resolved during
+   collection as follows:
 
    `reg.exe query HKCU\Software\Microsoft\Windows\CurrentVersion\Lxss
-   /s` (same 1000 ms deadline) yields per-distro `DistributionName` /
+   /s` (same collection deadline) yields per-distro `DistributionName` /
    `BasePath`. The entry matching `WSL_DISTRO_NAME` (or the single
    registered distro) gives the real VHDX base path. Its drive-letter
    prefix is matched against the `mount_point`s reported by
    `res.exe disk --json` — **never** a fixed `C:` assumption. When the
-   registry lookup or volume match fails, output states explicitly that
-   the backing volume is unknown (`vhdx.correlated = false` +
-   `reason`), and `HOST_CAPACITY_UNKNOWN` is emitted.
+   registry lookup or volume match fails, the stored `vhdx` block
+   records `correlated = false` + `reason`, and read commands emit
+   `HOST_CAPACITY_UNKNOWN`.
 
 ## Scheduler boundary (REQ-WSL-05)
 
@@ -65,11 +75,12 @@ are simply observation gaps handled by the normal staleness rules.
 ## Output surface
 
 - `res disk` (WSL only): `data.wsl_host` =
-  `{status: "ok"|"unavailable", volumes[], vhdx{base_path,
-  backing_mount_point, correlated, reason}}`; human output prints a
+  `{status: "ok"|"unavailable"|"not_applicable", source: "collection",
+  volumes[], vhdx{base_path, backing_mount_point, correlated, reason},
+  fetched_at, freshness, reason?}`; human output prints a
   "windows host" section. Non-WSL platforms emit `"wsl_host": null`.
-- `res status` (WSL only): adds a `HOST_CAPACITY_UNKNOWN` finding when
-  the reference fails or correlation is incomplete.
-- `HOST_CAPACITY_UNKNOWN` is produced by the read commands directly —
-  it reflects a live interop call, not stored observations, so it is
-  not part of `diagnostics::evaluate`.
+- `res status` / `res context` (WSL only): add a
+  `HOST_CAPACITY_UNKNOWN` finding when the stored state is unavailable,
+  never collected, stale, or correlation is incomplete.
+- `HOST_CAPACITY_UNKNOWN` is produced by the read commands directly
+  from stored state — it is not part of `diagnostics::evaluate`.

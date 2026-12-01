@@ -259,10 +259,22 @@ pub fn observe_system(
     let prev = previous_counters();
     let finished = now_ms();
     let mut batch = build_batch(&snap, started, finished, prev);
-    // Preserve deadline pressure as partial, not failure.
-    if Instant::now() >= ctx.deadline && batch.observation.outcome == Outcome::Success {
+    // Preserve deadline pressure as partial, not failure. Evaluated
+    // before the WSL host fetch: that call has its own deadline and
+    // must not mark the local measurement as overrun (Issue #102).
+    let measurement_overran = Instant::now() >= ctx.deadline;
+    if measurement_overran && batch.observation.outcome == Outcome::Success {
         batch.observation.outcome = Outcome::Partial;
         batch.observation.error_code = Some("deadline_exceeded".to_string());
+    }
+
+    // WSL→Windows host reference (Issue #102, REQ-WSL-02): fetched here
+    // on the collection side under `wsl::HOST_COLLECT_TIMEOUT` and
+    // stored with the batch. Read commands replay the stored row and
+    // never spawn `res.exe` themselves.
+    if crate::paths::is_wsl() {
+        let cap = crate::wsl::query_host_capacity();
+        batch.wsl_host = crate::wsl::host_capacity_entry(&cap, now_ms());
     }
     Ok(vec![batch])
 }

@@ -76,6 +76,17 @@ Per volume (`resource_key` = mount point): `storage.total_bytes`,
 (mount point, fs type, volume id) persist in `volume_snapshot`
 (schema v2) because `samples` cannot hold strings.
 
+### WSL→Windows host reference (Issue #102, REQ-WSL-02/03/04)
+
+On WSL only, `observe_system` additionally fetches the Windows-side
+stored state via `wsl::query_host_capacity()` (`res.exe disk --json` +
+`reg.exe` Lxss lookup, `wsl::HOST_COLLECT_TIMEOUT` = 20 s per call —
+independent of the 3 s measurement deadline, which is evaluated before
+the fetch). The result is stored in the single-row `wsl_host_state`
+table inside the same commit; read commands (`res status`, `res disk`,
+`res context`, hooks) replay it and never spawn processes or wait on
+interop. Contract details: `docs/specs/wsl-interop.md`.
+
 ## Outcome
 
 `success` when all sections probed cleanly; `partial` when any section
