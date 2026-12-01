@@ -386,6 +386,24 @@ impl Db {
             }
         }
 
+        // Stored WSL→Windows host capacity (Issue #102): tiny single-row
+        // metadata, kept even under the failsafe like collection_state.
+        if let Some(h) = &batch.wsl_host {
+            tx.execute(
+                "INSERT OR REPLACE INTO wsl_host_state
+                 (id, status, reason, volumes_json, vhdx_json, fetched_at)
+                 VALUES (1,?1,?2,?3,?4,?5)",
+                params![
+                    h.status,
+                    h.reason,
+                    h.volumes_json,
+                    h.vhdx_json,
+                    h.fetched_at
+                ],
+            )
+            .map_err(StorageError::from)?;
+        }
+
         let advanced = Self::update_collection_state(&tx, batch)?;
         tx.commit().map_err(StorageError::from)?;
         Ok(advanced)
@@ -676,6 +694,117 @@ impl Db {
             .map_err(StorageError::from)
     }
 
+    /// Number of stored inventory rows for one observation.
+    pub fn inventory_snapshot_count(&self, observation_id: &str) -> StorageResult<u64> {
+        let n: i64 = self
+            .conn
+            .query_row(
+                "SELECT count(*) FROM storage_inventory WHERE observation_id=?1",
+                params![observation_id],
+                |r| r.get(0),
+            )
+            .map_err(StorageError::from)?;
+        Ok(n as u64)
+    }
+
+    /// Top-N inventory rows of one observation, same ordering as
+    /// `inventory_snapshots` (largest `apparent_bytes` first).
+    pub fn inventory_snapshots_top(
+        &self,
+        observation_id: &str,
+        limit: usize,
+    ) -> StorageResult<Vec<InventoryRow>> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT root_key, path, category, apparent_bytes,
+                        allocated_bytes, size_quality, last_modified_at
+                 FROM storage_inventory WHERE observation_id=?1
+                 ORDER BY apparent_bytes DESC, path
+                 LIMIT ?2",
+            )
+            .map_err(StorageError::from)?;
+        let rows = stmt
+            .query_map(params![observation_id, limit as i64], |r| {
+                Ok(InventoryRow {
+                    root_key: r.get(0)?,
+                    path: r.get(1)?,
+                    category: r.get(2)?,
+                    apparent_bytes: r.get(3)?,
+                    allocated_bytes: r.get(4)?,
+                    size_quality: r.get(5)?,
+                    last_modified_at: r.get(6)?,
+                })
+            })
+            .map_err(StorageError::from)?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(StorageError::from)
+    }
+
+    /// Large-entry summary for one category of an observation's
+    /// inventory: rows with `apparent_bytes >= min_apparent_bytes`,
+    /// counted and summed in SQL, plus the `top` largest rows. Read
+    /// paths use this instead of loading every inventory row (Issue #102).
+    pub fn inventory_large_summary(
+        &self,
+        observation_id: &str,
+        category: &str,
+        min_apparent_bytes: i64,
+        top: usize,
+    ) -> StorageResult<InventoryLargeSummary> {
+        // One statement so count/total/top rows share a single read
+        // snapshot — a retention delete between two SELECTs could
+        // otherwise leave count > 0 with empty top_rows.
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT root_key, path, category, apparent_bytes,
+                        allocated_bytes, size_quality, last_modified_at,
+                        COUNT(*) OVER () AS total_count,
+                        SUM(apparent_bytes) OVER () AS total_bytes
+                 FROM storage_inventory
+                 WHERE observation_id=?1 AND category=?2
+                   AND apparent_bytes>=?3
+                 ORDER BY apparent_bytes DESC, path
+                 LIMIT ?4",
+            )
+            .map_err(StorageError::from)?;
+        let mut top_rows = Vec::new();
+        let mut count = 0u64;
+        let mut total = 0i64;
+        let rows = stmt
+            .query_map(
+                params![observation_id, category, min_apparent_bytes, top as i64],
+                |r| {
+                    Ok((
+                        InventoryRow {
+                            root_key: r.get(0)?,
+                            path: r.get(1)?,
+                            category: r.get(2)?,
+                            apparent_bytes: r.get(3)?,
+                            allocated_bytes: r.get(4)?,
+                            size_quality: r.get(5)?,
+                            last_modified_at: r.get(6)?,
+                        },
+                        r.get::<_, i64>(7)? as u64,
+                        r.get::<_, Option<i64>>(8)?.unwrap_or(0),
+                    ))
+                },
+            )
+            .map_err(StorageError::from)?;
+        for row in rows {
+            let (entry, c, t) = row.map_err(StorageError::from)?;
+            count = c;
+            total = t;
+            top_rows.push(entry);
+        }
+        Ok(InventoryLargeSummary {
+            count,
+            apparent_bytes_total: total,
+            top_rows,
+        })
+    }
+
     /// Storage-inventory rows of one observation, largest first.
     pub fn inventory_snapshots(&self, observation_id: &str) -> StorageResult<Vec<InventoryRow>> {
         let mut stmt = self
@@ -950,6 +1079,41 @@ impl Db {
         Ok(out)
     }
 
+    /// Latest stored WSL→Windows host capacity snapshot (single row,
+    /// Issue #102). `Ok(None)` when never collected or when the DB
+    /// predates schema v4 (query-side DBs are not migrated).
+    pub fn wsl_host_state(&self) -> StorageResult<Option<WslHostStateRow>> {
+        let exists: i64 = self
+            .conn
+            .query_row(
+                "SELECT count(*) FROM sqlite_master
+                 WHERE type='table' AND name='wsl_host_state'",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(StorageError::from)?;
+        if exists == 0 {
+            return Ok(None);
+        }
+        self.conn
+            .query_row(
+                "SELECT status, reason, volumes_json, vhdx_json, fetched_at
+                 FROM wsl_host_state WHERE id=1",
+                [],
+                |r| {
+                    Ok(WslHostStateRow {
+                        status: r.get(0)?,
+                        reason: r.get(1)?,
+                        volumes_json: r.get(2)?,
+                        vhdx_json: r.get(3)?,
+                        fetched_at: r.get(4)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(StorageError::from)
+    }
+
     /// All `collection_state` rows (status overview).
     pub fn all_collection_states(&self) -> StorageResult<Vec<CollectionState>> {
         let mut stmt = self
@@ -1151,5 +1315,93 @@ mod tests {
         assert_eq!(Freshness::Stale.as_str(), "stale");
         let j = serde_json::to_string(&Availability::Unsupported).unwrap();
         assert_eq!(j, "\"unsupported\"");
+    }
+
+    fn inv_entry(category: &str, bytes: Option<i64>) -> InventoryEntry {
+        InventoryEntry {
+            root_key: "/root".to_string(),
+            path: format!("/root/{category}"),
+            category: category.to_string(),
+            apparent_bytes: bytes,
+            allocated_bytes: None,
+            size_quality: None,
+            last_modified_at: None,
+        }
+    }
+
+    #[test]
+    fn inventory_count_top_and_large_summary() {
+        let dir = tmpdir();
+        let mut db = Db::open_writer(&dir.join("t.sqlite3")).unwrap();
+        let gib = 1024 * 1024 * 1024;
+        let mut b = batch("inv-1", 1000, 2000);
+        b.observation.category = Category::Inventory;
+        b.observation.scope_key = "/root".to_string();
+        b.inventory = vec![
+            inv_entry("rust-build-artifact", Some(3 * gib)),
+            inv_entry("rust-build-artifact", Some(2 * gib)),
+            inv_entry("package-cache", Some(gib / 2)),
+            inv_entry("other", Some(100)),
+            inv_entry("other", None),
+        ];
+        db.commit_batch(&b).unwrap();
+
+        assert_eq!(db.inventory_snapshot_count("inv-1").unwrap(), 5);
+        let top = db.inventory_snapshots_top("inv-1", 2).unwrap();
+        assert_eq!(top.len(), 2);
+        assert_eq!(top[0].apparent_bytes, Some(3 * gib));
+        assert_eq!(top[1].apparent_bytes, Some(2 * gib));
+
+        let sum = db
+            .inventory_large_summary("inv-1", "rust-build-artifact", gib, 5)
+            .unwrap();
+        assert_eq!(sum.count, 2);
+        assert_eq!(sum.apparent_bytes_total, 5 * gib);
+        assert_eq!(sum.top_rows.len(), 2);
+        assert_eq!(sum.top_rows[0].apparent_bytes, Some(3 * gib));
+
+        // Below-threshold category and NULL sizes never match.
+        let none = db
+            .inventory_large_summary("inv-1", "package-cache", gib, 5)
+            .unwrap();
+        assert_eq!(none.count, 0);
+        assert_eq!(none.apparent_bytes_total, 0);
+        assert!(none.top_rows.is_empty());
+    }
+
+    #[test]
+    fn wsl_host_state_roundtrip() {
+        let dir = tmpdir();
+        let mut db = Db::open_writer(&dir.join("t.sqlite3")).unwrap();
+        assert!(db.wsl_host_state().unwrap().is_none());
+
+        let mut b = batch("sys-1", 1000, 2000);
+        b.wsl_host = Some(WslHostEntry {
+            status: "ok".to_string(),
+            reason: None,
+            volumes_json: "[{\"mount_point\":\"C:\\\\\"}]".to_string(),
+            vhdx_json: "{\"correlated\":true}".to_string(),
+            fetched_at: 1500,
+        });
+        db.commit_batch(&b).unwrap();
+        let row = db.wsl_host_state().unwrap().unwrap();
+        assert_eq!(row.status, "ok");
+        assert_eq!(row.fetched_at, 1500);
+        assert!(row.volumes_json.contains("C:"));
+
+        // A later batch replaces the single row.
+        let mut b2 = batch("sys-2", 3000, 4000);
+        b2.wsl_host = Some(WslHostEntry {
+            status: "unavailable".to_string(),
+            reason: Some("res.exe timed out".to_string()),
+            volumes_json: "[]".to_string(),
+            vhdx_json: "{}".to_string(),
+            fetched_at: 3500,
+        });
+        db.commit_batch(&b2).unwrap();
+        let row = db.wsl_host_state().unwrap().unwrap();
+        assert_eq!(row.status, "unavailable");
+        assert_eq!(row.reason.as_deref(), Some("res.exe timed out"));
+        assert_eq!(row.fetched_at, 3500);
     }
 }

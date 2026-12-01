@@ -491,8 +491,9 @@ fn inventory_rules(
 
         // LARGE_BUILD_ARTIFACTS / LARGE_CACHE: review candidates only —
         // observed size is not reclaimable space and says nothing about
-        // whether the content is still needed (REQ-INV-03/07).
-        let entries = db.inventory_snapshots(&obs.observation_id)?;
+        // whether the content is still needed (REQ-INV-03/07). Count,
+        // total, and evidence paths come from SQL so read paths never
+        // load every inventory row (Issue #102).
         for (code, pred, label) in [
             (
                 "LARGE_BUILD_ARTIFACTS",
@@ -501,16 +502,15 @@ fn inventory_rules(
             ),
             ("LARGE_CACHE", "package-cache", "package caches"),
         ] {
-            let hits: Vec<&crate::storage::InventoryRow> = entries
-                .iter()
-                .filter(|e| {
-                    e.category == pred && e.apparent_bytes.unwrap_or(0) >= LARGE_ENTRY_BYTES
-                })
-                .collect();
-            if hits.is_empty() {
+            let sum = db.inventory_large_summary(
+                &obs.observation_id,
+                pred,
+                LARGE_ENTRY_BYTES,
+                LARGE_EVIDENCE_PATHS,
+            )?;
+            if sum.count == 0 {
                 continue;
             }
-            let total: i64 = hits.iter().filter_map(|e| e.apparent_bytes).sum();
             out.push(Finding::new(
                 code,
                 Severity::Info,
@@ -519,9 +519,9 @@ fn inventory_rules(
                 freshness,
                 serde_json::json!({
                     "category": pred,
-                    "entry_count": hits.len(),
-                    "apparent_bytes_total": total,
-                    "top_paths": hits.iter().take(LARGE_EVIDENCE_PATHS)
+                    "entry_count": sum.count,
+                    "apparent_bytes_total": sum.apparent_bytes_total,
+                    "top_paths": sum.top_rows.iter()
                         .map(|e| serde_json::json!({
                             "path": e.path,
                             "apparent_bytes": e.apparent_bytes,
@@ -532,7 +532,7 @@ fn inventory_rules(
                     "{} under {} total {:.1} GiB — review candidates, not deletion verdicts",
                     label,
                     st.scope_key,
-                    total as f64 / (1024.0 * 1024.0 * 1024.0)
+                    sum.apparent_bytes_total as f64 / (1024.0 * 1024.0 * 1024.0)
                 ),
                 Some(format!("res disk --volume {}", st.scope_key)),
             ));

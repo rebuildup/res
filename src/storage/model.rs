@@ -267,6 +267,43 @@ pub struct ConnectivityStatus {
     pub observed_at: i64,
 }
 
+/// WSL→Windows host capacity snapshot committed with a `system` batch
+/// (Issue #102, REQ-WSL-02/03/04). `volumes_json`/`vhdx_json` hold the
+/// serialized `wsl::WinVolume` list and `wsl::VhdxCorrelation` object;
+/// storage stays format-agnostic so the wsl module owns the shape.
+#[derive(Clone, Debug)]
+pub struct WslHostEntry {
+    /// `ok` | `unavailable` (never `not_applicable` — non-WSL stores nothing).
+    pub status: String,
+    pub reason: Option<String>,
+    pub volumes_json: String,
+    pub vhdx_json: String,
+    /// WSL-side collection time (UTC epoch ms) — kept distinct from the
+    /// Windows-side per-volume `observed_at` inside `volumes_json`
+    /// (REQ-WSL-04).
+    pub fetched_at: i64,
+}
+
+/// Read model of the single-row `wsl_host_state` table.
+#[derive(Clone, Debug)]
+pub struct WslHostStateRow {
+    pub status: String,
+    pub reason: Option<String>,
+    pub volumes_json: String,
+    pub vhdx_json: String,
+    pub fetched_at: i64,
+}
+
+/// Per-category large-entry summary over one observation's inventory:
+/// match count, apparent-byte total, and the largest rows. Diagnostics
+/// use this so read paths never load every inventory row (Issue #102).
+#[derive(Clone, Debug, Default)]
+pub struct InventoryLargeSummary {
+    pub count: u64,
+    pub apparent_bytes_total: i64,
+    pub top_rows: Vec<InventoryRow>,
+}
+
 /// A complete observation batch. All rows commit atomically or not at all
 /// (REQ-DATA-08).
 #[derive(Clone, Debug, Default)]
@@ -279,6 +316,9 @@ pub struct ObservationBatch {
     pub ports: Vec<PortEntry>,
     pub interfaces: Vec<InterfaceEntry>,
     pub connectivity: Vec<ConnectivityResult>,
+    /// Stored WSL→Windows host capacity snapshot; `Some` only on WSL
+    /// system batches (Issue #102).
+    pub wsl_host: Option<WslHostEntry>,
     /// When the next scheduled run of this (category, scope) is due.
     pub next_due_at: Option<i64>,
 }
