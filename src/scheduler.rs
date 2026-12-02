@@ -19,7 +19,7 @@
 //! at setup, so `mise upgrade` / `cargo install` updates / old-version
 //! directory removal keep autonomous observation working.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::paths::ResDirs;
@@ -109,6 +109,22 @@ impl Scheduler {
             Self::Unsupported(reason) => Err((*reason).to_string()),
         }
     }
+
+    /// Verify that the live registration still references resources under
+    /// the current canonical directories (Issue #128).
+    ///
+    /// `Ok(None)` means verified consistent, nothing registered, or the
+    /// mechanism cannot drift this way (systemd discovers units by
+    /// directory, it does not store the registering path). `Ok(Some)` is
+    /// a human-readable description of the drift; `Err` means the check
+    /// itself failed.
+    pub fn registration_drift(&self, dirs: &ResDirs) -> Result<Option<String>, String> {
+        match self {
+            Self::WindowsTask => windows::registration_drift(dirs),
+            Self::SystemdUserTimer | Self::Unsupported(_) => Ok(None),
+            Self::Launchd => launchd::registration_drift(dirs),
+        }
+    }
 }
 
 fn current_exe() -> Result<PathBuf, String> {
@@ -184,6 +200,35 @@ fn remove_launcher(dirs: &ResDirs) {
     if path.exists() {
         let _ = std::fs::remove_file(&path);
     }
+}
+
+/// Normalize a path for drift comparison. `canonicalize` resolves
+/// symlinks (`/var` -> `/private/var` on macOS) but fails for paths that
+/// no longer exist — precisely the drift case — so fall back to
+/// canonicalizing the deepest existing ancestor and re-appending the
+/// missing components.
+fn normalize_path(path: &Path) -> PathBuf {
+    if let Ok(canon) = std::fs::canonicalize(path) {
+        return canon;
+    }
+    let mut missing: Vec<std::ffi::OsString> = Vec::new();
+    let mut cur = path.to_path_buf();
+    while let Some(name) = cur.file_name() {
+        missing.push(name.to_os_string());
+        if !cur.pop() {
+            break;
+        }
+        if cur.exists()
+            && let Ok(canon) = std::fs::canonicalize(&cur)
+        {
+            let mut out = canon;
+            for comp in missing.iter().rev() {
+                out.push(comp);
+            }
+            return out;
+        }
+    }
+    path.to_path_buf()
 }
 
 fn run_ok(program: &str, args: &[String]) -> Result<(), String> {
@@ -313,6 +358,46 @@ mod windows {
         } else {
             "no res task registered".to_string()
         })
+    }
+
+    /// Extract the wrapper path embedded in the task action's
+    /// `//B "<path>"` argument from `schtasks /query /xml` output.
+    pub(super) fn wrapper_path_from_xml(xml: &str) -> Option<PathBuf> {
+        let marker = "//B \"";
+        let start = xml.find(marker)? + marker.len();
+        let end = xml[start..].find('"')? + start;
+        Some(PathBuf::from(&xml[start..end]))
+    }
+
+    /// Drift check (Issue #128): the task action stores an absolute
+    /// wrapper path captured at setup; if setup ran under a temporary
+    /// profile the wrapper can vanish while the task stays registered.
+    pub fn registration_drift(dirs: &ResDirs) -> Result<Option<String>, String> {
+        let output = Command::new("schtasks")
+            .args(["/query", "/tn", REGISTRATION_NAME, "/xml"])
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+            .map_err(|e| format!("schtasks /query: {e}"))?;
+        if !output.status.success() {
+            return Ok(None);
+        }
+        let xml = String::from_utf8_lossy(&output.stdout);
+        let Some(registered) = wrapper_path_from_xml(&xml) else {
+            return Ok(Some(format!(
+                "task '{REGISTRATION_NAME}' is registered but its wrapper path could not be determined"
+            )));
+        };
+        let expected = wrapper_path(dirs);
+        if normalize_path(&registered) == normalize_path(&expected) {
+            Ok(None)
+        } else {
+            Ok(Some(format!(
+                "task '{REGISTRATION_NAME}' runs {} but the current wrapper path is {} — re-run `res setup`",
+                registered.display(),
+                expected.display()
+            )))
+        }
     }
 }
 
@@ -587,6 +672,51 @@ mod launchd {
             "no res launchd agent registered".to_string()
         })
     }
+
+    /// Extract the plist path launchd recorded for the job from
+    /// `launchctl print` output (`path = <plist>`).
+    pub(super) fn plist_path_from_print(output: &str) -> Option<PathBuf> {
+        output.lines().find_map(|line| {
+            line.trim()
+                .strip_prefix("path = ")
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from)
+        })
+    }
+
+    /// Drift check (Issue #128): `launchctl bootstrap` records the plist
+    /// path it was given, so a setup run under a temporary HOME leaves a
+    /// registration pointing into deleted scratch space while
+    /// `is_registered` still reports success.
+    pub fn registration_drift(_dirs: &ResDirs) -> Result<Option<String>, String> {
+        let domain = domain()?;
+        let output = Command::new("launchctl")
+            .args(["print", &format!("{domain}/{LABEL}")])
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+            .map_err(|e| format!("launchctl print: {e}"))?;
+        if !output.status.success() {
+            return Ok(None);
+        }
+        let text = String::from_utf8_lossy(&output.stdout);
+        let Some(registered) = plist_path_from_print(&text) else {
+            return Ok(Some(format!(
+                "launchd agent '{LABEL}' is registered but its plist path could not be determined"
+            )));
+        };
+        let expected = plist_path()?;
+        if normalize_path(&registered) == normalize_path(&expected) {
+            Ok(None)
+        } else {
+            Ok(Some(format!(
+                "launchd agent '{LABEL}' is registered from {} but the current plist path is {} — re-run `res setup`",
+                registered.display(),
+                expected.display()
+            )))
+        }
+    }
 }
 
 #[cfg(test)]
@@ -608,5 +738,44 @@ mod tests {
         let script = windows::vbs_script(Path::new("C:\\Program Files\\res\\res.exe"));
         assert!(script.contains("cmd /c res collect"));
         assert!(script.contains("\"\"\"C:\\Program Files\\res\\res.exe\"\" collect\""));
+    }
+
+    #[test]
+    fn launchd_print_extracts_plist_path() {
+        let out = "gui/501/res-collect = {\n\tpath = /tmp/scratch/home/Library/LaunchAgents/res-collect.plist\n\tprogram = /bin/sh\n}";
+        assert_eq!(
+            launchd::plist_path_from_print(out),
+            Some(PathBuf::from(
+                "/tmp/scratch/home/Library/LaunchAgents/res-collect.plist"
+            ))
+        );
+        // `stdout path =` style lines must not be mistaken for the plist.
+        let out2 = "\tstdout path = /tmp/x.log\n\tpath = /real/plist\n";
+        assert_eq!(
+            launchd::plist_path_from_print(out2),
+            Some(PathBuf::from("/real/plist"))
+        );
+        assert_eq!(launchd::plist_path_from_print("no paths here"), None);
+    }
+
+    #[test]
+    fn schtasks_xml_extracts_wrapper_path() {
+        let xml = r#"<Task><Actions><Exec><Command>wscript.exe</Command><Arguments>//nologo //B "C:\Users\x\AppData\Local\res\run-hidden.vbs"</Arguments></Exec></Actions></Task>"#;
+        assert_eq!(
+            windows::wrapper_path_from_xml(xml),
+            Some(PathBuf::from(
+                "C:\\Users\\x\\AppData\\Local\\res\\run-hidden.vbs"
+            ))
+        );
+        assert_eq!(windows::wrapper_path_from_xml("<Task/>"), None);
+    }
+
+    #[test]
+    fn normalize_path_handles_missing_leaf() {
+        // A drifted path no longer exists; normalization must still
+        // produce a stable comparison value rather than failing.
+        let p = std::env::temp_dir().join("res-test-nonexistent/deep/file");
+        let n = normalize_path(&p);
+        assert!(n.ends_with("res-test-nonexistent/deep/file"));
     }
 }

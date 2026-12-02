@@ -101,6 +101,13 @@ other tasks, timers, or user settings (REQ-OPS-03).
   `gui/<uid>` targets the logged-in user's session — no daemon, no
   elevation (REQ-COL-01/07).
 - `is_registered`: `launchctl print gui/<uid>/res-collect` exit status.
+- Drift check (`registration_drift`, Issue #128): the `path =` line of
+  `launchctl print` is compared with the canonical plist path;
+  a mismatch means the job was registered from a different (e.g.
+  temporary) HOME and is reported by `res doctor`. The Windows task
+  gets the same check via the wrapper path in `schtasks /xml`.
+  systemd needs none — units are discovered by directory, not by a
+  stored registering path.
 - `unregister`: `launchctl bootout` plus removal of the plist file and
   the launcher script.
 - Agents run only while the user is logged in; collection gaps during

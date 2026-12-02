@@ -18,7 +18,11 @@ Performs, in order:
    `collector::register_environment` records the environment row.
 4. Scheduler registration via `scheduler::detect()` — idempotent
    (AT-27). An unsupported platform or registration failure is reported
-   in the output but does not roll back steps 1–3.
+   in the output but does not roll back steps 1–3. When the effective
+   HOME resolves under a temporary directory (agent-session scratch
+   space), registration is skipped with a warning instead of creating a
+   job that would reference paths vanishing with the session
+   (`home_temporary` in the JSON report; Issue #128).
 5. Prints/returns the installation state: paths, schema version,
    scheduler kind + registration detail, enabled categories.
 
@@ -37,7 +41,7 @@ SSH probes. Checks:
 | `sqlite_version` | library version reported | | | |
 | `db_usable` | query connection opens, schema version shown | DB file missing | open/migration error | |
 | `config` | file parses and validates | file missing (defaults in use) | invalid/unreadable | |
-| `scheduler` | registration present | not registered | | unsupported/error |
+| `scheduler` | registration present and recorded paths match current canonical dirs | not registered; registered but pointing at drifted paths | | unsupported/error; drift check itself failed |
 | `last_measurement` | newest `last_success_at` with age | no successful observation | | |
 | `measurement_errors` | no failed last outcomes | categories with `failed` outcome listed | | |
 | `storage_capacity` | data dir within `total_budget_mib` | over budget | | |

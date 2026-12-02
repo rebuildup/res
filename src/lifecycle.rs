@@ -102,8 +102,17 @@ pub fn run_setup(json: bool) -> AppResult<ExitCode> {
     // Scheduler registration (idempotent). An unsupported platform or a
     // failed registration is reported, not hidden — setup still completes
     // the local initialization so the user can fix and re-run.
+    // A temporary HOME (agent-session scratch space) would leave the
+    // registration pointing at paths that vanish with the session
+    // (Issue #128), so registration is skipped rather than creating a
+    // silently broken job.
     let sched = scheduler::detect();
-    let scheduler_result = sched.register(&dirs);
+    let home_temporary = paths::home_is_temporary();
+    let scheduler_result = if home_temporary {
+        Err("HOME is a temporary directory; scheduler registration skipped — re-run `res setup` from a regular session".to_string())
+    } else {
+        sched.register(&dirs)
+    };
 
     let enabled: Vec<&str> = [
         ("system", cfg.collection.system.enabled),
@@ -128,6 +137,7 @@ pub fn run_setup(json: bool) -> AppResult<ExitCode> {
             "result": scheduler_result.as_ref().ok(),
             "error": scheduler_result.as_ref().err(),
         },
+        "home_temporary": home_temporary,
         "enabled_categories": enabled,
     });
 
@@ -149,6 +159,9 @@ pub fn run_setup(json: bool) -> AppResult<ExitCode> {
             schema_version
         );
         println!("  scheduler: {}", sched.kind_name());
+        if home_temporary {
+            println!("    warning: HOME looks like a temporary directory");
+        }
         match &scheduler_result {
             Ok(detail) => println!("    registered: {detail}"),
             Err(e) => println!("    registration failed: {e}"),
@@ -279,18 +292,32 @@ pub fn run_doctor(json: bool) -> AppResult<ExitCode> {
         }),
     }
 
-    // Scheduler registration.
+    // Scheduler registration. `is_registered` only proves the OS knows
+    // the job; `registration_drift` additionally verifies the recorded
+    // paths still match the current canonical dirs (Issue #128).
     let sched = scheduler::detect();
     match sched.is_registered(&dirs) {
-        Ok(true) => checks.push(Check {
-            name: "scheduler",
-            status: CheckStatus::Ok,
-            detail: format!(
-                "{} registered ({})",
-                sched.kind_name(),
-                scheduler::REGISTRATION_NAME
-            ),
-        }),
+        Ok(true) => match sched.registration_drift(&dirs) {
+            Ok(Some(detail)) => checks.push(Check {
+                name: "scheduler",
+                status: CheckStatus::Warn,
+                detail,
+            }),
+            Ok(None) => checks.push(Check {
+                name: "scheduler",
+                status: CheckStatus::Ok,
+                detail: format!(
+                    "{} registered ({})",
+                    sched.kind_name(),
+                    scheduler::REGISTRATION_NAME
+                ),
+            }),
+            Err(e) => checks.push(Check {
+                name: "scheduler",
+                status: CheckStatus::Warn,
+                detail: format!("registered but drift check failed: {e}"),
+            }),
+        },
         Ok(false) => checks.push(Check {
             name: "scheduler",
             status: CheckStatus::Warn,
