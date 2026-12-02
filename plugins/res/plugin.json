@@ -3,6 +3,11 @@
   "name": "res",
   "version": "0.1.9",
   "description": "Device Resource Utility: surfaces stored device resource observations (disk, CPU, memory, ports, SSH) to the agent and points at `res` CLI commands for live detail.",
+  "author": {
+    "name": "rebuildup",
+    "url": "https://github.com/rebuildup"
+  },
+  "homepage": "https://github.com/rebuildup/res",
   "license": "MIT",
   "keywords": [
     "resources",
