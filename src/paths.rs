@@ -101,6 +101,37 @@ fn home_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
+/// Whether the effective home directory looks like ephemeral agent-session
+/// scratch space rather than the user's real profile (Issue #128).
+///
+/// Agent harnesses sandboxed into temporary HOME directories can run
+/// `res setup`; scheduler registrations then reference plist/unit/wrapper
+/// paths that vanish when the session ends. Setup uses this to skip
+/// registration, and the check stays conservative: only well-known temp
+/// roots and the process temp dir count.
+pub fn home_is_temporary() -> bool {
+    let home = home_dir();
+    if home.as_os_str().is_empty() {
+        return false;
+    }
+    let temp = env::temp_dir();
+    is_temporary_home(&home, &temp)
+}
+
+fn is_temporary_home(home: &std::path::Path, temp: &std::path::Path) -> bool {
+    if home.starts_with(temp) {
+        return true;
+    }
+    // macOS per-user temp areas live under /var/folders (symlinked from
+    // /private/var/folders); $TMPDIR itself is a deeper sibling, so a
+    // temp HOME such as /var/folders/xx/.../tmp.YYY/home is caught by the
+    // prefix check rather than starts_with(temp_dir()).
+    let s = home.to_string_lossy();
+    let s = s.strip_prefix("/private").unwrap_or(&s);
+    let under = |prefix: &str| s == prefix || s.starts_with(&format!("{prefix}/"));
+    under("/tmp") || under("/var/tmp") || under("/var/folders")
+}
+
 /// Detect whether this process runs inside WSL.
 pub fn is_wsl() -> bool {
     if cfg!(target_os = "linux") {
@@ -116,6 +147,8 @@ pub fn is_wsl() -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
 
     #[test]
@@ -128,5 +161,27 @@ mod tests {
         assert_eq!(dirs.locks_dir(), PathBuf::from("/data/res/locks"));
         assert_eq!(dirs.ephemeral_dir(), PathBuf::from("/data/res/ephemeral"));
         assert_eq!(dirs.config_path(), PathBuf::from("/cfg/res/config.toml"));
+    }
+
+    #[test]
+    fn temporary_home_detection() {
+        let tmp = PathBuf::from("/tmp");
+        // Agent-session scratch homes (Issue #128).
+        assert!(is_temporary_home(
+            Path::new("/private/var/folders/ab/T/tmp.XyZ/home"),
+            &tmp
+        ));
+        assert!(is_temporary_home(
+            Path::new("/var/folders/ab/T/tmp.XyZ/home"),
+            &tmp
+        ));
+        assert!(is_temporary_home(Path::new("/tmp/agent-home"), &tmp));
+        assert!(is_temporary_home(Path::new("/tmp"), &tmp));
+        // Real profiles must not match.
+        assert!(!is_temporary_home(Path::new("/Users/rebui"), &tmp));
+        assert!(!is_temporary_home(Path::new("/home/basic"), &tmp));
+        // Sibling names that merely share a prefix are not temp roots.
+        assert!(!is_temporary_home(Path::new("/tmpfiles/user"), &tmp));
+        assert!(!is_temporary_home(Path::new("/var/foldershare/u"), &tmp));
     }
 }
