@@ -198,11 +198,49 @@ fn launcher_script(path_env: &str, exe: &Path, shims: &[String]) -> String {
     } else {
         script.push_str("if res --version >/dev/null 2>&1; then\n\x20   exec res collect\nfi\n");
     }
+    // Version-manager installs keep `latest`/`global` symlinks next to the
+    // versioned directory; probing them keeps the fallback alive after
+    // `mise prune`/upgrade removes the captured version (Issue #144).
+    for cand in stable_fallbacks(exe) {
+        script.push_str(&format!(
+            "if [ -x {} ] && {} --version >/dev/null 2>&1; then\n\x20   exec {} collect\nfi\n",
+            sh_quote(&cand.to_string_lossy()),
+            sh_quote(&cand.to_string_lossy()),
+            sh_quote(&cand.to_string_lossy()),
+        ));
+    }
     script.push_str(&format!(
         "exec {} collect\n",
         sh_quote(&exe.to_string_lossy())
     ));
     script
+}
+
+/// Version-agnostic sibling executables of a version-manager install:
+/// `<tool>/latest/<bin>` and `<tool>/global/<bin>` derived from a captured
+/// `<tool>/<version>/<bin>` path. The version directory is recognised by a
+/// leading digit (`0.1.9`, `3000.15.14~…`), so plain install roots like
+/// `~/.cargo/bin` or `/usr/bin` yield no candidates.
+fn stable_fallbacks(exe: &Path) -> Vec<PathBuf> {
+    let Some(name) = exe.file_name() else {
+        return Vec::new();
+    };
+    let version_dir = exe.parent();
+    let looks_versioned = version_dir
+        .and_then(Path::file_name)
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.starts_with(|c: char| c.is_ascii_digit()));
+    if !looks_versioned {
+        return Vec::new();
+    }
+    let Some(tool_root) = version_dir.and_then(Path::parent) else {
+        return Vec::new();
+    };
+    ["latest", "global"]
+        .iter()
+        .map(|v| tool_root.join(v).join(name))
+        .filter(|p| p.as_path() != exe)
+        .collect()
 }
 
 fn write_launcher(dirs: &ResDirs) -> Result<PathBuf, String> {
@@ -316,14 +354,31 @@ mod windows {
     pub(super) fn vbs_script(exe: &Path) -> String {
         // VBS string literal: double quotes are escaped by doubling.
         let exe_vbs = exe.to_string_lossy().replace('"', "\"\"");
-        format!(
+        let mut script = String::from(
             "Set sh = CreateObject(\"Wscript.Shell\")\r\n\
              If sh.Run(\"cmd /c res --version >nul 2>&1\", 0, True) = 0 Then\r\n\
              \x20   sh.Run \"cmd /c res collect\", 0, True\r\n\
-             Else\r\n\
-             \x20   sh.Run \"\"\"{exe_vbs}\"\" collect\", 0, True\r\n\
-             End If\r\n"
-        )
+             Else\r\n",
+        );
+        // Version-manager installs keep `latest`/`global` links next to the
+        // versioned directory; probe them so the fallback survives
+        // `mise prune`/upgrade removing the captured version (Issue #144).
+        let fallbacks = stable_fallbacks(exe);
+        for cand in &fallbacks {
+            let cand_vbs = cand.to_string_lossy().replace('"', "\"\"");
+            script.push_str(&format!(
+                "\x20   If sh.Run(\"cmd /c \"\"{cand_vbs}\"\" --version >nul 2>&1\", 0, True) = 0 Then\r\n\
+                 \x20       sh.Run \"\"\"{cand_vbs}\"\" collect\", 0, True\r\n\
+                 \x20   Else\r\n"
+            ));
+        }
+        script.push_str(&format!(
+            "\x20       sh.Run \"\"\"{exe_vbs}\"\" collect\"\r\n"
+        ));
+        for _ in 0..=fallbacks.len() {
+            script.push_str("\x20   End If\r\n");
+        }
+        script
     }
 
     fn write_wrapper(dirs: &ResDirs) -> Result<PathBuf, String> {
@@ -805,6 +860,27 @@ mod tests {
     }
 
     #[test]
+    fn vbs_wrapper_probes_stable_fallbacks() {
+        // Versioned mise install: the VBS must probe `latest`/`global`
+        // siblings before the captured versioned exe (Issue #144), and
+        // every opened If must be closed.
+        let exe = Path::new("C:\\Users\\u\\AppData\\Local\\mise\\installs\\res\\0.1.9\\res.exe");
+        let script = windows::vbs_script(exe);
+        assert!(script.contains("res collect"));
+        // Backslash separators only parse on Windows; the fallback probes
+        // exist only there.
+        #[cfg(windows)]
+        {
+            assert!(script.contains("installs\\res\\latest\\res.exe"));
+            assert!(script.contains("installs\\res\\global\\res.exe"));
+            assert_eq!(
+                script.matches("If ").count(),
+                script.matches("End If").count()
+            );
+        }
+    }
+
+    #[test]
     fn launchd_print_extracts_plist_path() {
         let out = "gui/501/res-collect = {\n\tpath = /tmp/scratch/home/Library/LaunchAgents/res-collect.plist\n\tprogram = /bin/sh\n}";
         assert_eq!(
@@ -882,6 +958,44 @@ mod tests {
         assert!(script.contains("if res --version >/dev/null 2>&1; then"));
         assert!(script.contains("exec res collect"));
         assert!(!script.contains("for _d in"));
+    }
+
+    #[test]
+    fn stable_fallbacks_probe_latest_and_global() {
+        // mise-style install: <tool>/<version>/<bin> -> <tool>/{latest,global}/<bin>
+        let tool = Path::new("/home/u/.local/share/mise/installs/res");
+        let exe = tool.join("0.1.9").join("res");
+        let fbs = stable_fallbacks(&exe);
+        assert_eq!(
+            fbs,
+            vec![
+                tool.join("latest").join("res"),
+                tool.join("global").join("res"),
+            ]
+        );
+        // Non-versioned install roots yield no candidates.
+        assert!(stable_fallbacks(Path::new("/home/u/.cargo/bin/res")).is_empty());
+        assert!(stable_fallbacks(Path::new("/usr/bin/res")).is_empty());
+    }
+
+    #[test]
+    fn launcher_script_probes_stable_fallbacks_before_exe() {
+        // The captured exe is the last resort; `latest`/`global` siblings
+        // must be probed first so `mise prune` cannot strand collect.
+        let tool = Path::new("/home/u/.local/share/mise/installs/res");
+        let exe = tool.join("0.1.9").join("res");
+        let script = launcher_script("/usr/bin:/bin", &exe, &[]);
+        let exe_str = exe.to_string_lossy().into_owned();
+        for v in ["latest", "global"] {
+            let cand = tool.join(v).join("res").to_string_lossy().into_owned();
+            let pos = script.find(&format!("'{cand}'")).unwrap();
+            assert!(pos < script.rfind(&format!("exec '{exe_str}' collect")).unwrap());
+        }
+        assert!(
+            script
+                .trim_end()
+                .ends_with(&format!("exec '{exe_str}' collect"))
+        );
     }
 
     #[test]
