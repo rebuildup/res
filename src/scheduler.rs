@@ -217,28 +217,38 @@ fn launcher_script(path_env: &str, exe: &Path, shims: &[String]) -> String {
 }
 
 /// Version-agnostic sibling executables of a version-manager install:
-/// `<tool>/latest/<bin>` and `<tool>/global/<bin>` derived from a captured
-/// `<tool>/<version>/<bin>` path. The version directory is recognised by a
-/// leading digit (`0.1.9`, `3000.15.14~…`), so plain install roots like
-/// `~/.cargo/bin` or `/usr/bin` yield no candidates.
+/// `<tool>/latest/<rel>` and `<tool>/global/<rel>` derived from a captured
+/// `<tool>/<version>/<rel>` path, where `<rel>` preserves any intermediate
+/// directories (`res` or `bin/res` for cargo-backend installs). The version
+/// directory is the nearest ancestor whose name starts with a digit
+/// (`0.1.9`, `3000.15.14~…`), so plain install roots like `~/.cargo/bin`
+/// or `/usr/bin` yield no candidates.
 fn stable_fallbacks(exe: &Path) -> Vec<PathBuf> {
-    let Some(name) = exe.file_name() else {
+    let mut dir = exe.parent();
+    let mut hops = 0;
+    let version_dir = loop {
+        let Some(d) = dir else { return Vec::new() };
+        if hops > 3 {
+            return Vec::new();
+        }
+        if d.file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with(|c: char| c.is_ascii_digit()))
+        {
+            break d;
+        }
+        dir = d.parent();
+        hops += 1;
+    };
+    let Ok(rel) = exe.strip_prefix(version_dir) else {
         return Vec::new();
     };
-    let version_dir = exe.parent();
-    let looks_versioned = version_dir
-        .and_then(Path::file_name)
-        .and_then(|n| n.to_str())
-        .is_some_and(|n| n.starts_with(|c: char| c.is_ascii_digit()));
-    if !looks_versioned {
-        return Vec::new();
-    }
-    let Some(tool_root) = version_dir.and_then(Path::parent) else {
+    let Some(tool_root) = version_dir.parent() else {
         return Vec::new();
     };
     ["latest", "global"]
         .iter()
-        .map(|v| tool_root.join(v).join(name))
+        .map(|v| tool_root.join(v).join(rel))
         .filter(|p| p.as_path() != exe)
         .collect()
 }
@@ -354,30 +364,35 @@ mod windows {
     pub(super) fn vbs_script(exe: &Path) -> String {
         // VBS string literal: double quotes are escaped by doubling.
         let exe_vbs = exe.to_string_lossy().replace('"', "\"\"");
+        let fallbacks = stable_fallbacks(exe);
+        // Each successful probe ends the script via WScript.Quit so at most
+        // one `collect` runs; FileExists guards WshShell.Run against
+        // "file not found" runtime errors on absent candidates.
         let mut script = String::from(
             "Set sh = CreateObject(\"Wscript.Shell\")\r\n\
+             Set fso = CreateObject(\"Scripting.FileSystemObject\")\r\n\
              If sh.Run(\"cmd /c res --version >nul 2>&1\", 0, True) = 0 Then\r\n\
              \x20   sh.Run \"cmd /c res collect\", 0, True\r\n\
-             Else\r\n",
+             \x20   WScript.Quit\r\n\
+             End If\r\n",
         );
         // Version-manager installs keep `latest`/`global` links next to the
         // versioned directory; probe them so the fallback survives
         // `mise prune`/upgrade removing the captured version (Issue #144).
-        let fallbacks = stable_fallbacks(exe);
         for cand in &fallbacks {
             let cand_vbs = cand.to_string_lossy().replace('"', "\"\"");
             script.push_str(&format!(
-                "\x20   If sh.Run(\"cmd /c \"\"{cand_vbs}\"\" --version >nul 2>&1\", 0, True) = 0 Then\r\n\
+                "If fso.FileExists(\"{cand_vbs}\") Then\r\n\
+                 \x20   If sh.Run(\"\"\"{cand_vbs}\"\" --version\", 0, True) = 0 Then\r\n\
                  \x20       sh.Run \"\"\"{cand_vbs}\"\" collect\", 0, True\r\n\
-                 \x20   Else\r\n"
+                 \x20       WScript.Quit\r\n\
+                 \x20   End If\r\n\
+                 End If\r\n"
             ));
         }
         script.push_str(&format!(
-            "\x20       sh.Run \"\"\"{exe_vbs}\"\" collect\"\r\n"
+            "sh.Run \"\"\"{exe_vbs}\"\" collect\", 0, True\r\n"
         ));
-        for _ in 0..=fallbacks.len() {
-            script.push_str("\x20   End If\r\n");
-        }
         script
     }
 
@@ -971,6 +986,16 @@ mod tests {
             vec![
                 tool.join("latest").join("res"),
                 tool.join("global").join("res"),
+            ]
+        );
+        // cargo-backend layout keeps the binary under <version>/bin.
+        let cargo_tool = Path::new("/home/u/.local/share/mise/installs/res");
+        let cargo_exe = cargo_tool.join("0.1.9").join("bin").join("res");
+        assert_eq!(
+            stable_fallbacks(&cargo_exe),
+            vec![
+                cargo_tool.join("latest").join("bin").join("res"),
+                cargo_tool.join("global").join("bin").join("res"),
             ]
         );
         // Non-versioned install roots yield no candidates.
