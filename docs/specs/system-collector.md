@@ -60,8 +60,11 @@ deltas are meaningful, matching the Linux/Windows contract.
 ### Memory (REQ-SYS-03)
 
 `memory.total_bytes`, `memory.available_bytes`, `memory.swap_total_bytes`,
-`memory.swap_available_bytes`, `memory.used_pct` (derived), and
-`memory.pressure_avg10`. Semantics of `available` differ per OS and are
+`memory.swap_available_bytes`, `memory.used_pct` (derived),
+`memory.pressure_avg10`, and `memory.reclaimable_bytes` (Linux only:
+`Buffers` + (`Cached` − `Shmem`) + `SReclaimable` from `/proc/meminfo`;
+`Shmem` is subtracted because tmpfs/shared memory is live data that
+`drop_caches` does not release; absent on Windows/macOS). Semantics of `available` differ per OS and are
 documented per adapter; Windows swap figures are the page-file
 remainder, an approximation. macOS `available` = (free + inactive +
 speculative) pages × page size — an approximation since macOS exposes

@@ -336,6 +336,20 @@ fn category_statuses(db: &Db, cfg: &Config, now: i64) -> StorageResult<Vec<Categ
             .iter()
             .filter(|s| s.category == cat && expected.contains(&s.scope_key))
             .collect();
+        // Freshness follows the newest *data* observation (success or
+        // partial), matching DATA_STALE semantics (#107/#116). A scope
+        // that only completes partially — e.g. an inventory root past
+        // its deadline — is fresh, not stale.
+        let last_data = cat_states
+            .iter()
+            .filter_map(|s| {
+                db.latest_data_observation(cat, &s.scope_key)
+                    .ok()
+                    .flatten()
+                    .map(|o| o.finished_at)
+            })
+            .max()
+            .or_else(|| cat_states.iter().filter_map(|s| s.last_success_at).max());
         let last_success = cat_states.iter().filter_map(|s| s.last_success_at).max();
         let rep = cat_states
             .iter()
@@ -348,7 +362,7 @@ fn category_statuses(db: &Db, cfg: &Config, now: i64) -> StorageResult<Vec<Categ
                 1 => cat_states[0].scope_key.clone(),
                 n => format!("{n} scopes"),
             }),
-            freshness: classify(last_success, interval_s, now),
+            freshness: classify(last_data, interval_s, now),
             last_outcome: rep
                 .and_then(|s| s.last_outcome)
                 .map(|o| o.as_str().to_string())
@@ -1214,6 +1228,7 @@ const MEMORY_METRICS: &[&str] = &[
     "memory.swap_available_bytes",
     "memory.used_pct",
     "memory.pressure_avg10",
+    "memory.reclaimable_bytes",
 ];
 
 pub fn run_memory(json: bool, args: &MemoryArgs) -> AppResult<ExitCode> {

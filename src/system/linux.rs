@@ -108,13 +108,30 @@ fn memory_section() -> Result<MemorySection, String> {
     let pressure_avg10 = fs::read_to_string("/proc/pressure/memory")
         .ok()
         .and_then(|s| parse_psi_avg10(&s));
+    let reclaimable_bytes = reclaimable_kb(&kb).map(|v| v.saturating_mul(1024));
     Ok(MemorySection {
         total_bytes: total_kb.map(|v| v * 1024),
         available_bytes: avail_kb.map(|v| v * 1024),
         swap_total_bytes: swap_total_kb.map(|v| v * 1024),
         swap_available_bytes: swap_free_kb.map(|v| v * 1024),
         pressure_avg10,
+        reclaimable_bytes,
     })
+}
+
+/// Reclaimable memory in kB = `Buffers` + (`Cached` − `Shmem`) +
+/// `SReclaimable`. Linux `Cached` includes tmpfs/shared memory
+/// (`Shmem`), which holds live data that `drop_caches` will not
+/// release, so it is excluded (Issue #125). On WSL2 the remainder stays
+/// inside the VM and is returned to the host only lazily; it is the
+/// pool that starves the Windows host when it grows large (Issue #120).
+fn reclaimable_kb(kb: &dyn Fn(&str) -> Option<u64>) -> Option<u64> {
+    let shmem = kb("Shmem:").unwrap_or(0);
+    let cached = kb("Cached:").map(|c| c.saturating_sub(shmem));
+    [kb("Buffers:"), cached, kb("SReclaimable:")]
+        .into_iter()
+        .flatten()
+        .reduce(|a, b| a.saturating_add(b))
 }
 
 /// Extract `avg10` from a PSI line: "some avg10=0.12 avg60=... total=...".
@@ -274,6 +291,35 @@ mod tests {
             Some([0.5, 0.25, 0.1])
         );
         assert_eq!(parse_loadavg(""), None);
+    }
+
+    #[test]
+    fn reclaimable_kb_excludes_shmem() {
+        // Cached includes tmpfs/shmem; only the disk-cache remainder is
+        // reclaimable via drop_caches (Issue #125).
+        let kb = |key: &str| -> Option<u64> {
+            Some(match key {
+                "Buffers:" => 100,
+                "Cached:" => 1000,
+                "Shmem:" => 400,
+                "SReclaimable:" => 50,
+                _ => return None,
+            })
+        };
+        // 100 + (1000 - 400) + 50 = 750
+        assert_eq!(reclaimable_kb(&kb), Some(750));
+        // Shmem larger than Cached saturates instead of underflowing.
+        let kb2 = |key: &str| -> Option<u64> {
+            Some(match key {
+                "Cached:" => 100,
+                "Shmem:" => 900,
+                _ => return None,
+            })
+        };
+        assert_eq!(reclaimable_kb(&kb2), Some(0));
+        // Missing keys contribute nothing; all-missing -> None.
+        let none = |_: &str| -> Option<u64> { None };
+        assert_eq!(reclaimable_kb(&none), None);
     }
 
     #[test]
