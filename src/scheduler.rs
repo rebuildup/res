@@ -866,6 +866,7 @@ mod tests {
         // every opened If must be closed.
         let exe = Path::new("C:\\Users\\u\\AppData\\Local\\mise\\installs\\res\\0.1.9\\res.exe");
         let script = windows::vbs_script(exe);
+        assert!(script.contains("res collect"));
         // Backslash separators only parse on Windows; the fallback probes
         // exist only there.
         #[cfg(windows)]
