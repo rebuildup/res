@@ -77,6 +77,9 @@ CLI とは別に、Agent Plugin パッケージを同一リポジトリから配
 Plugin は `res` CLI が PATH 上にあることを前提とし、観測・診断ロジックを
 重複実装しない。CLI 未導入時は各アダプターが fail-open で無害。
 Plugin の `plugin.json` version は CLI のリリースバージョンと一致させる。
+npm パッケージ（ルート `package.json`、`plugins/opencode/package.json`）の
+`version` も同様に CLI リリースへ追従させ、release の version-check が
+3 ファイルすべてを `Cargo.toml` と照合する（Issue #129）。
 
 ## Post-install contract
 
