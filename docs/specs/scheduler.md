@@ -73,7 +73,12 @@ other tasks, timers, or user settings (REQ-OPS-03).
   the snapshot is embedded in the script. Under WSL the snapshot is
   additionally augmented with the discovered `/mnt/<drive>/Windows/
   System32` directories so Windows interop tools stay resolvable even
-  when `appendWindowsPath` is disabled (Issue #122).
+  when `appendWindowsPath` is disabled (Issue #122). Because a mise-style
+  PATH can place a *versioned* install dir (`installs/<tool>/<version>`)
+  ahead of shim dirs, the script probes PATH entries whose basename is
+  `shims` for an executable `res` before falling back to plain PATH
+  resolution — otherwise scheduled collection would stay pinned to the
+  version active at setup time after `mise upgrade` (Issue #135).
 - Register: write units → `systemctl --user daemon-reload` →
   `systemctl --user enable --now res-collect.timer`.
 - Availability is probed via `systemctl --user show-environment`. WSL (or
