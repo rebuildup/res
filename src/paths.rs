@@ -119,7 +119,15 @@ pub fn home_is_temporary() -> bool {
 }
 
 fn is_temporary_home(home: &std::path::Path, temp: &std::path::Path) -> bool {
-    if home.starts_with(temp) {
+    // Canonicalize before comparing so non-normalized inputs like
+    // `/tmp/../home/alice` cannot produce a false positive; fall back
+    // to the raw path when either side cannot be resolved (e.g. a
+    // not-yet-created temp HOME).
+    let resolve =
+        |p: &std::path::Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let home = resolve(home);
+    let temp = resolve(temp);
+    if home.starts_with(&temp) {
         return true;
     }
     // macOS per-user temp areas live under /var/folders (symlinked from

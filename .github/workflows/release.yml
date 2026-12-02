@@ -22,7 +22,9 @@ jobs:
         run: |
           pkg=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
           for f in package.json plugins/opencode/package.json plugins/res/plugin.json; do
-            v=$(grep -m1 '"version"' "$f" | sed -E 's/.*"version"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/')
+            # Top-level `version` only: a nested "version" earlier in the
+            # file must not satisfy the check (jq parses, grep cannot).
+            v=$(jq -r '.version' "$f")
             test "$v" = "$pkg" || { echo "$f version $v != package version $pkg"; exit 1; }
           done
 
