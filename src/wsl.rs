@@ -230,6 +230,22 @@ fn interop_candidates(name: &str) -> Vec<String> {
     out
 }
 
+/// `where.exe` implicitly searches the process working directory before
+/// PATH (Issue #124). WSL interop inherits the WSL cwd as the Windows
+/// cwd, so a same-named executable planted in the directory res runs
+/// from would be picked up and executed. Candidates inside the working
+/// directory are skipped; PATH-resident installs still resolve because
+/// `where.exe` only ever searches cwd + PATH.
+fn in_working_dir(path: &str, cwd: &Path) -> bool {
+    let Some(parent) = Path::new(path).parent() else {
+        return false;
+    };
+    match parent.canonicalize() {
+        Ok(p) => p == cwd,
+        Err(_) => parent == cwd,
+    }
+}
+
 /// Run a Windows interop tool with `args` under the collect deadline,
 /// trying each resolution candidate until one spawns (Issue #122). A
 /// candidate that spawns but fails or times out is authoritative — the
@@ -245,6 +261,7 @@ fn run_windows_tool(name: &str, args: &[&str]) -> io::Result<(Option<i32>, Strin
             Err(e) => last_err = Some(e),
         }
     }
+    let cwd = std::env::current_dir().and_then(|p| p.canonicalize()).ok();
     for where_exe in system32_candidates("where.exe") {
         let found = run_deadline(&where_exe, &[name], HOST_COLLECT_TIMEOUT)
             .ok()
@@ -257,6 +274,11 @@ fn run_windows_tool(name: &str, args: &[&str]) -> io::Result<(Option<i32>, Strin
                 continue;
             };
             if !Path::new(&wsl).is_file() {
+                continue;
+            }
+            if let Some(cwd) = &cwd
+                && in_working_dir(&wsl, cwd)
+            {
                 continue;
             }
             match run_deadline(&wsl, args, HOST_COLLECT_TIMEOUT) {
@@ -667,6 +689,21 @@ HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Lxss\\{b}
             Some(exe.to_string_lossy().as_ref())
         );
         assert!(lookup_in_path_dirs(&dirs, "missing.exe").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn in_working_dir_matches_only_direct_children() {
+        let dir = std::env::temp_dir().join(format!("res-test-cwd-{}", std::process::id()));
+        let sub = dir.join("sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        let cwd = dir.canonicalize().unwrap();
+        let exe = dir.join("res.exe");
+        std::fs::write(&exe, b"x").unwrap();
+        assert!(in_working_dir(exe.to_str().unwrap(), &cwd));
+        let nested = sub.join("res.exe");
+        std::fs::write(&nested, b"x").unwrap();
+        assert!(!in_working_dir(nested.to_str().unwrap(), &cwd));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
