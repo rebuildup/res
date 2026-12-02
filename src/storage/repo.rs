@@ -575,6 +575,41 @@ impl Db {
             .map_err(StorageError::from)
     }
 
+    /// Latest sample for one metric belonging to a single observation.
+    /// Diagnostics that judge "the newest data observation" must read the
+    /// samples that observation actually wrote; `samples_since` alone can
+    /// pair a fresh `partial` observation's timestamp with an older
+    /// observation's values (Issue #125).
+    pub fn latest_sample_in_observation(
+        &self,
+        observation_id: &str,
+        metric: &str,
+        resource_key: Option<&str>,
+    ) -> StorageResult<Option<SamplePoint>> {
+        self.conn
+            .query_row(
+                "SELECT metric, resource_key, observed_at, value, unit, quality
+                 FROM samples
+                 WHERE observation_id=?1 AND metric=?2
+                   AND (?3 IS NULL OR resource_key=?3)
+                 ORDER BY observed_at DESC
+                 LIMIT 1",
+                params![observation_id, metric, resource_key],
+                |r| {
+                    Ok(SamplePoint {
+                        metric: r.get(0)?,
+                        resource_key: r.get(1)?,
+                        observed_at: r.get(2)?,
+                        value: r.get(3)?,
+                        unit: r.get(4)?,
+                        quality: r.get(5)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(StorageError::from)
+    }
+
     /// Newest observation that actually carries data (`success`/`partial`),
     /// regardless of what the latest *attempt* was. Read paths use this so
     /// a failed latest run does not hide the last good snapshot.

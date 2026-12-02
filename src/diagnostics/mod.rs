@@ -80,6 +80,7 @@ pub const CODES: &[&str] = &[
     "LARGE_BUILD_ARTIFACTS",
     "LARGE_CACHE",
     "MEMORY_LOW",
+    "WSL_CACHE_RETAINED",
     "CPU_SUSTAINED_HIGH",
     "DATA_STALE",
     "COLLECTION_FAILED",
@@ -220,8 +221,8 @@ fn system_rules(db: &Db, cfg: &Config, now_ms: i64, out: &mut Vec<Finding>) -> S
     let freshness = classify(Some(observed_at), interval_s, now_ms);
 
     disk_rules(db, cfg, &obs, observed_at, freshness, now_ms, out)?;
-    memory_rules(db, cfg, observed_at, freshness, out)?;
-    wsl_cache_rule(db, crate::paths::is_wsl(), observed_at, freshness, out)?;
+    memory_rules(db, cfg, &obs, freshness, out)?;
+    wsl_cache_rule(db, crate::paths::is_wsl(), &obs, freshness, out)?;
     cpu_rule(db, cfg, now_ms, out)?;
     Ok(())
 }
@@ -317,12 +318,20 @@ fn disk_rules(
 fn memory_rules(
     db: &Db,
     cfg: &Config,
-    observed_at: i64,
+    obs: &crate::storage::ObservationRow,
     freshness: Freshness,
     out: &mut Vec<Finding>,
 ) -> StorageResult<()> {
-    let avail = latest_sample(db, "memory.available_bytes")?;
-    let total = latest_sample(db, "memory.total_bytes")?;
+    // Scope samples to the judged observation so a failsafe `partial`
+    // run cannot pair its fresh timestamp with an older run's values
+    // (same contract as `wsl_cache_rule`, Issue #125).
+    let avail = db.latest_sample_in_observation(
+        &obs.observation_id,
+        "memory.available_bytes",
+        Some("host"),
+    )?;
+    let total =
+        db.latest_sample_in_observation(&obs.observation_id, "memory.total_bytes", Some("host"))?;
     let (Some(av), Some(t)) = (avail, total) else {
         return Ok(());
     };
@@ -350,7 +359,7 @@ fn memory_rules(
                 Severity::Warning
             },
             "host",
-            observed_at,
+            obs.finished_at,
             freshness,
             serde_json::json!({
                 "available_bytes": avail_b, "total_bytes": total_b,
@@ -372,15 +381,24 @@ fn memory_rules(
 fn wsl_cache_rule(
     db: &Db,
     is_wsl: bool,
-    observed_at: i64,
+    obs: &crate::storage::ObservationRow,
     freshness: Freshness,
     out: &mut Vec<Finding>,
 ) -> StorageResult<()> {
     if !is_wsl {
         return Ok(());
     }
-    let reclaim = latest_sample(db, "memory.reclaimable_bytes")?;
-    let total = latest_sample(db, "memory.total_bytes")?;
+    // Samples must belong to the observation being judged: a failsafe
+    // `partial` observation writes no samples, and pairing its fresh
+    // timestamp with an older observation's values would misreport
+    // stale numbers as current (Issue #125).
+    let reclaim = db.latest_sample_in_observation(
+        &obs.observation_id,
+        "memory.reclaimable_bytes",
+        Some("host"),
+    )?;
+    let total =
+        db.latest_sample_in_observation(&obs.observation_id, "memory.total_bytes", Some("host"))?;
     let (Some(r), Some(t)) = (reclaim, total) else {
         return Ok(());
     };
@@ -404,14 +422,14 @@ fn wsl_cache_rule(
         "WSL_CACHE_RETAINED",
         Severity::Info,
         "host",
-        observed_at,
+        obs.finished_at,
         freshness,
         serde_json::json!({
             "reclaimable_bytes": r_b, "total_bytes": t_b,
             "reclaimable_pct": reclaim_pct,
         }),
         format!(
-            "WSL guest retains {reclaim_gib:.1} GiB of reclaimable page cache ({reclaim_pct:.0}% of RAM); \
+            "WSL guest retains {reclaim_gib:.1} GiB of reclaimable memory — page cache plus reclaimable slab ({reclaim_pct:.0}% of RAM); \
              WSL2 returns it to the Windows host only lazily, so the host can run short on memory \
              while the guest looks healthy — `sync && echo 3 | sudo tee /proc/sys/vm/drop_caches` releases it promptly"
         ),
@@ -483,13 +501,6 @@ fn cpu_rule(db: &Db, cfg: &Config, now_ms: i64, out: &mut Vec<Finding>) -> Stora
         Some("res cpu".to_string()),
     ));
     Ok(())
-}
-
-fn latest_sample(db: &Db, metric: &str) -> StorageResult<Option<SamplePoint>> {
-    Ok(db
-        .samples_since(metric, Some("host"), 0, 1)?
-        .into_iter()
-        .next())
 }
 
 // ------------------------------------------------------------- inventory
@@ -1051,6 +1062,19 @@ mod tests {
         );
     }
 
+    fn system_obs(id: &str, finished: i64) -> crate::storage::ObservationRow {
+        crate::storage::ObservationRow {
+            observation_id: id.to_string(),
+            category: Category::System,
+            scope_key: "local".to_string(),
+            started_at: finished - 1000,
+            finished_at: finished,
+            outcome: Outcome::Success,
+            error_code: None,
+            duration_ms: 1000,
+        }
+    }
+
     #[test]
     fn wsl_cache_fires_on_large_reclaimable_share() {
         let dir = tmpdir();
@@ -1059,7 +1083,14 @@ mod tests {
         // 10 GiB reclaimable of 20 GiB total = 50% — above both thresholds.
         wsl_cache_fixtures(&mut db, 10.0 * GIB, 20.0 * GIB, at);
         let mut out = Vec::new();
-        wsl_cache_rule(&db, true, at, Freshness::Fresh, &mut out).unwrap();
+        wsl_cache_rule(
+            &db,
+            true,
+            &system_obs("wsl-cache", at),
+            Freshness::Fresh,
+            &mut out,
+        )
+        .unwrap();
         let f = out.iter().find(|f| f.code == "WSL_CACHE_RETAINED");
         assert!(f.is_some());
         assert_eq!(f.unwrap().severity, Severity::Info);
@@ -1073,7 +1104,14 @@ mod tests {
         // 4 GiB reclaimable of 32 GiB = 12.5% — below both thresholds.
         wsl_cache_fixtures(&mut db, 4.0 * GIB, 32.0 * GIB, at);
         let mut out = Vec::new();
-        wsl_cache_rule(&db, true, at, Freshness::Fresh, &mut out).unwrap();
+        wsl_cache_rule(
+            &db,
+            true,
+            &system_obs("wsl-cache", at),
+            Freshness::Fresh,
+            &mut out,
+        )
+        .unwrap();
         assert!(!out.iter().any(|f| f.code == "WSL_CACHE_RETAINED"));
     }
 
@@ -1084,8 +1122,51 @@ mod tests {
         let at = 1_000_000_000i64;
         wsl_cache_fixtures(&mut db, 19.0 * GIB, 23.0 * GIB, at);
         let mut out = Vec::new();
-        wsl_cache_rule(&db, false, at, Freshness::Fresh, &mut out).unwrap();
+        wsl_cache_rule(
+            &db,
+            false,
+            &system_obs("wsl-cache", at),
+            Freshness::Fresh,
+            &mut out,
+        )
+        .unwrap();
         assert!(out.is_empty());
+    }
+
+    #[test]
+    fn wsl_cache_ignores_samples_from_other_observations() {
+        let dir = tmpdir();
+        let mut db = Db::open_writer(&dir.join("t.sqlite3")).unwrap();
+        let at = 1_000_000_000i64;
+        // Older observation carried large reclaimable values; the newest
+        // data observation is a failsafe `partial` run that wrote no
+        // samples. The finding must not resurrect the old numbers under
+        // the new observation's timestamp (Issue #125).
+        wsl_cache_fixtures(&mut db, 19.0 * GIB, 23.0 * GIB, at - 60_000);
+        db.commit_batch(&ObservationBatch {
+            observation: Observation {
+                observation_id: "wsl-cache-partial".to_string(),
+                category: Category::System,
+                scope_key: "local".to_string(),
+                started_at: at - 1000,
+                finished_at: at,
+                outcome: Outcome::Partial,
+                error_code: Some("failsafe".to_string()),
+                duration_ms: 1000,
+            },
+            ..Default::default()
+        })
+        .unwrap();
+        let mut out = Vec::new();
+        wsl_cache_rule(
+            &db,
+            true,
+            &system_obs("wsl-cache-partial", at),
+            Freshness::Fresh,
+            &mut out,
+        )
+        .unwrap();
+        assert!(!out.iter().any(|f| f.code == "WSL_CACHE_RETAINED"));
     }
 
     #[test]
