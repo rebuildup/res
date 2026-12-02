@@ -314,7 +314,7 @@ pub fn run_doctor(json: bool) -> AppResult<ExitCode> {
             }),
             Err(e) => checks.push(Check {
                 name: "scheduler",
-                status: CheckStatus::Warn,
+                status: CheckStatus::Unknown,
                 detail: format!("registered but drift check failed: {e}"),
             }),
         },

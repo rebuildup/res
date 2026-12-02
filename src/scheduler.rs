@@ -408,11 +408,23 @@ mod windows {
 
     /// Extract the wrapper path embedded in the task action's
     /// `//B "<path>"` argument from `schtasks /query /xml` output.
+    /// XML character entities in the path (`&amp;`, `&quot;`, …) are
+    /// decoded so the result compares equal to the real directory name.
     pub(super) fn wrapper_path_from_xml(xml: &str) -> Option<PathBuf> {
         let marker = "//B \"";
         let start = xml.find(marker)? + marker.len();
         let end = xml[start..].find('"')? + start;
-        Some(PathBuf::from(&xml[start..end]))
+        Some(PathBuf::from(xml_unescape(&xml[start..end])))
+    }
+
+    /// Minimal XML entity decode for the five predefined entities;
+    /// `schtasks /xml` escapes paths with these.
+    fn xml_unescape(s: &str) -> String {
+        s.replace("&quot;", "\"")
+            .replace("&apos;", "'")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&amp;", "&")
     }
 
     /// Drift check (Issue #128): the task action stores an absolute
@@ -426,7 +438,10 @@ mod windows {
             .output()
             .map_err(|e| format!("schtasks /query: {e}"))?;
         if !output.status.success() {
-            return Ok(None);
+            // The caller verified registration first; a failed re-query
+            // (e.g. the task vanished mid-check) is an inspection
+            // failure, not proof of no drift.
+            return Err(format!("schtasks /query exited with {}", output.status));
         }
         let xml = String::from_utf8_lossy(&output.stdout);
         let Some(registered) = wrapper_path_from_xml(&xml) else {
@@ -744,7 +759,10 @@ mod launchd {
             .output()
             .map_err(|e| format!("launchctl print: {e}"))?;
         if !output.status.success() {
-            return Ok(None);
+            // Same contract as the Windows backend: a failed re-query
+            // after a positive registration check is an inspection
+            // failure, not proof of no drift.
+            return Err(format!("launchctl print exited with {}", output.status));
         }
         let text = String::from_utf8_lossy(&output.stdout);
         let Some(registered) = plist_path_from_print(&text) else {
@@ -814,6 +832,19 @@ mod tests {
             ))
         );
         assert_eq!(windows::wrapper_path_from_xml("<Task/>"), None);
+    }
+
+    #[test]
+    fn schtasks_xml_decodes_entities_in_wrapper_path() {
+        // `schtasks /xml` escapes `&`, `<`, `>`, quotes in paths; the
+        // extracted path must decode back to the real directory name or
+        // drift comparison false-positives.
+        let xml =
+            r#"<Task><Arguments>//nologo //B "C:\R&amp;D\res\run-hidden.vbs"</Arguments></Task>"#;
+        assert_eq!(
+            windows::wrapper_path_from_xml(xml),
+            Some(PathBuf::from("C:\\R&D\\res\\run-hidden.vbs"))
+        );
     }
 
     #[test]
