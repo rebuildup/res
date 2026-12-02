@@ -20,6 +20,13 @@ on the read path (Issue #102):
   invokes `res.exe disk --json` (env override: `RES_WINDOWS_EXE`;
   resolved through the WSL interop PATH — no fixed install path) and
   `reg.exe query ... Lxss /s` for VHDX placement.
+- Windows tool resolution (`res.exe`, `reg.exe`, `where.exe`) does not
+  depend on a single PATH snapshot (Issue #122). Candidates are tried in
+  order: explicit env override → PATH entries → well-known
+  `/mnt/<drive>/Windows/System32` (drive discovered, not assumed) →
+  `where.exe` on the Windows PATH, with `C:\...` results converted to
+  drvfs form. A candidate that spawns is authoritative; fallbacks exist
+  only for spawn-level resolution failures.
 - Each interop call has its own bounded deadline
   (`wsl::HOST_COLLECT_TIMEOUT`, 20 s); the child is killed on expiry.
   This budget is independent of the system measurement deadline
