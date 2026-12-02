@@ -13,6 +13,20 @@ use super::retention;
 use super::schema;
 use super::{DbKind, StorageError, StorageResult, open_connection};
 
+/// True when `ancestor` is a proper path-prefix of `path` — the next
+/// character after the prefix must be a separator so `/a/b` does not
+/// contain `/a/bc`. The separator set is platform-specific: `\` is a
+/// separator only on Windows; on Unix it is a valid filename character
+/// (Issue #142).
+fn path_strictly_contains(ancestor: &str, path: &str) -> bool {
+    path.len() > ancestor.len()
+        && path.starts_with(ancestor)
+        && path[ancestor.len()..]
+            .chars()
+            .next()
+            .is_some_and(std::path::is_separator)
+}
+
 /// A opened database handle. `Writer` connections may initialize and
 /// migrate; `Query` connections are read-only by pragma.
 pub struct Db {
@@ -780,6 +794,13 @@ impl Db {
     /// inventory: rows with `apparent_bytes >= min_apparent_bytes`,
     /// counted and summed in SQL, plus the `top` largest rows. Read
     /// paths use this instead of loading every inventory row (Issue #102).
+    ///
+    /// `apparent_bytes` on each row is the cumulative subtree size, so
+    /// a plain SUM double-counts whenever an ancestor and its
+    /// descendant are both selected (Issue #139). The qualifying set is
+    /// bounded by `MAX_ENTRIES_TOTAL`, so fetch it whole and count each
+    /// byte once: a row contributes only when no other qualifying row's
+    /// path strictly contains it.
     pub fn inventory_large_summary(
         &self,
         observation_id: &str,
@@ -787,52 +808,51 @@ impl Db {
         min_apparent_bytes: i64,
         top: usize,
     ) -> StorageResult<InventoryLargeSummary> {
-        // One statement so count/total/top rows share a single read
-        // snapshot — a retention delete between two SELECTs could
-        // otherwise leave count > 0 with empty top_rows.
         let mut stmt = self
             .conn
             .prepare(
                 "SELECT root_key, path, category, apparent_bytes,
-                        allocated_bytes, size_quality, last_modified_at,
-                        COUNT(*) OVER () AS total_count,
-                        SUM(apparent_bytes) OVER () AS total_bytes
+                        allocated_bytes, size_quality, last_modified_at
                  FROM storage_inventory
                  WHERE observation_id=?1 AND category=?2
                    AND apparent_bytes>=?3
-                 ORDER BY apparent_bytes DESC, path
-                 LIMIT ?4",
+                 ORDER BY apparent_bytes DESC, path",
             )
             .map_err(StorageError::from)?;
-        let mut top_rows = Vec::new();
-        let mut count = 0u64;
-        let mut total = 0i64;
         let rows = stmt
-            .query_map(
-                params![observation_id, category, min_apparent_bytes, top as i64],
-                |r| {
-                    Ok((
-                        InventoryRow {
-                            root_key: r.get(0)?,
-                            path: r.get(1)?,
-                            category: r.get(2)?,
-                            apparent_bytes: r.get(3)?,
-                            allocated_bytes: r.get(4)?,
-                            size_quality: r.get(5)?,
-                            last_modified_at: r.get(6)?,
-                        },
-                        r.get::<_, i64>(7)? as u64,
-                        r.get::<_, Option<i64>>(8)?.unwrap_or(0),
-                    ))
-                },
-            )
+            .query_map(params![observation_id, category, min_apparent_bytes], |r| {
+                Ok(InventoryRow {
+                    root_key: r.get(0)?,
+                    path: r.get(1)?,
+                    category: r.get(2)?,
+                    apparent_bytes: r.get(3)?,
+                    allocated_bytes: r.get(4)?,
+                    size_quality: r.get(5)?,
+                    last_modified_at: r.get(6)?,
+                })
+            })
+            .map_err(StorageError::from)?
+            .collect::<Result<Vec<_>, _>>()
             .map_err(StorageError::from)?;
-        for row in rows {
-            let (entry, c, t) = row.map_err(StorageError::from)?;
-            count = c;
-            total = t;
-            top_rows.push(entry);
+
+        let count = rows.len() as u64;
+        let mut seen_paths = std::collections::HashSet::new();
+        let mut total = 0i64;
+        for (i, row) in rows.iter().enumerate() {
+            // Identical paths under different root_keys describe the
+            // same directory; count the bytes once.
+            if !seen_paths.insert(row.path.as_str()) {
+                continue;
+            }
+            let nested = rows
+                .iter()
+                .enumerate()
+                .any(|(j, other)| j != i && path_strictly_contains(&other.path, &row.path));
+            if !nested {
+                total += row.apparent_bytes.unwrap_or(0);
+            }
         }
+        let top_rows = rows.into_iter().take(top).collect();
         Ok(InventoryLargeSummary {
             count,
             apparent_bytes_total: total,
@@ -1352,10 +1372,10 @@ mod tests {
         assert_eq!(j, "\"unsupported\"");
     }
 
-    fn inv_entry(category: &str, bytes: Option<i64>) -> InventoryEntry {
+    fn inv_entry(category: &str, name: &str, bytes: Option<i64>) -> InventoryEntry {
         InventoryEntry {
             root_key: "/root".to_string(),
-            path: format!("/root/{category}"),
+            path: format!("/root/{name}"),
             category: category.to_string(),
             apparent_bytes: bytes,
             allocated_bytes: None,
@@ -1373,11 +1393,11 @@ mod tests {
         b.observation.category = Category::Inventory;
         b.observation.scope_key = "/root".to_string();
         b.inventory = vec![
-            inv_entry("rust-build-artifact", Some(3 * gib)),
-            inv_entry("rust-build-artifact", Some(2 * gib)),
-            inv_entry("package-cache", Some(gib / 2)),
-            inv_entry("other", Some(100)),
-            inv_entry("other", None),
+            inv_entry("rust-build-artifact", "target-a", Some(3 * gib)),
+            inv_entry("rust-build-artifact", "target-b", Some(2 * gib)),
+            inv_entry("package-cache", "npm", Some(gib / 2)),
+            inv_entry("other", "misc", Some(100)),
+            inv_entry("other", "empty", None),
         ];
         db.commit_batch(&b).unwrap();
 
@@ -1402,6 +1422,53 @@ mod tests {
         assert_eq!(none.count, 0);
         assert_eq!(none.apparent_bytes_total, 0);
         assert!(none.top_rows.is_empty());
+    }
+
+    #[test]
+    fn inventory_large_summary_dedupes_nested_paths() {
+        let dir = tmpdir();
+        let mut db = Db::open_writer(&dir.join("t.sqlite3")).unwrap();
+        let gib = 1024 * 1024 * 1024;
+        let entry = |path: &str, bytes: i64| InventoryEntry {
+            root_key: "/root".to_string(),
+            path: path.to_string(),
+            category: "package-cache".to_string(),
+            apparent_bytes: Some(bytes),
+            allocated_bytes: None,
+            size_quality: None,
+            last_modified_at: None,
+        };
+        let mut b = batch("inv-nested", 1000, 2000);
+        b.observation.category = Category::Inventory;
+        b.observation.scope_key = "/root".to_string();
+        b.inventory = vec![
+            // Ancestor and descendant carry the same cumulative size;
+            // only the outermost row may contribute to the total.
+            entry("/root/cache", gib),
+            entry("/root/cache/webpack", gib),
+            entry("/root/cache/webpack/sub", gib),
+            entry("/root/other-cache", gib / 2),
+            // Same byte prefix but not a path ancestor: must still count.
+            entry("/root/cache-extra", gib / 4),
+            // `\` is a filename character on Unix (sibling, counts) but
+            // a separator on Windows (descendant of /root/cache, skipped).
+            entry("/root/cache\\extra", gib / 8),
+        ];
+        db.commit_batch(&b).unwrap();
+
+        let sum = db
+            .inventory_large_summary("inv-nested", "package-cache", 1, 10)
+            .unwrap();
+        assert_eq!(sum.count, 6);
+        #[cfg(windows)]
+        let backslash_sibling = 0;
+        #[cfg(not(windows))]
+        let backslash_sibling = gib / 8;
+        assert_eq!(
+            sum.apparent_bytes_total,
+            gib + gib / 2 + gib / 4 + backslash_sibling
+        );
+        assert_eq!(sum.top_rows.len(), 6);
     }
 
     #[test]
