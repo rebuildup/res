@@ -18,6 +18,15 @@ jobs:
           tag="${GITHUB_REF_NAME#v}"
           pkg=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
           test "$tag" = "$pkg" || { echo "tag v$tag != package version $pkg"; exit 1; }
+      - name: npm package versions must match Cargo.toml
+        run: |
+          pkg=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          for f in package.json plugins/opencode/package.json plugins/res/plugin.json; do
+            # Top-level `version` only: a nested "version" earlier in the
+            # file must not satisfy the check (jq parses, grep cannot).
+            v=$(jq -r '.version' "$f")
+            test "$v" = "$pkg" || { echo "$f version $v != package version $pkg"; exit 1; }
+          done
 
   build:
     needs: version-check

@@ -73,7 +73,12 @@ other tasks, timers, or user settings (REQ-OPS-03).
   the snapshot is embedded in the script. Under WSL the snapshot is
   additionally augmented with the discovered `/mnt/<drive>/Windows/
   System32` directories so Windows interop tools stay resolvable even
-  when `appendWindowsPath` is disabled (Issue #122).
+  when `appendWindowsPath` is disabled (Issue #122). Because a mise-style
+  PATH can place a *versioned* install dir (`installs/<tool>/<version>`)
+  ahead of shim dirs, the script probes PATH entries whose basename is
+  `shims` for an executable `res` before falling back to plain PATH
+  resolution — otherwise scheduled collection would stay pinned to the
+  version active at setup time after `mise upgrade` (Issue #135).
 - Register: write units → `systemctl --user daemon-reload` →
   `systemctl --user enable --now res-collect.timer`.
 - Availability is probed via `systemctl --user show-environment`. WSL (or
@@ -101,6 +106,13 @@ other tasks, timers, or user settings (REQ-OPS-03).
   `gui/<uid>` targets the logged-in user's session — no daemon, no
   elevation (REQ-COL-01/07).
 - `is_registered`: `launchctl print gui/<uid>/res-collect` exit status.
+- Drift check (`registration_drift`, Issue #128): the `path =` line of
+  `launchctl print` is compared with the canonical plist path;
+  a mismatch means the job was registered from a different (e.g.
+  temporary) HOME and is reported by `res doctor`. The Windows task
+  gets the same check via the wrapper path in `schtasks /xml`.
+  systemd needs none — units are discovered by directory, not by a
+  stored registering path.
 - `unregister`: `launchctl bootout` plus removal of the plist file and
   the launcher script.
 - Agents run only while the user is logged in; collection gaps during

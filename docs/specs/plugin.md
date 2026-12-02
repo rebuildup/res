@@ -129,7 +129,11 @@ so a fresh machine still gets a working hook.
 ## Plugin package distribution
 
 The repository ships an Agent Plugins 1.0.0 package at `plugins/res/`
-(`plugin.json` + `skills/` + `hooks/hooks.json`). The package contains
+(`plugin.json` + `README.md` + `skills/` + `hooks/hooks.json`). The
+package root README and the `author`/`homepage` manifest fields exist so
+the package satisfies the metadata requirements of official plugin
+directories (e.g. the Claude Code directory submission under #86). The
+package contains
 no observation or diagnostic logic — bundled hooks only invoke `res
 hook` on `PATH`, and the `res` skill only documents CLI usage. The CLI
 (`cargo install device-resource-utility`) is a prerequisite; runtimes
