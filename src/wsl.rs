@@ -21,6 +21,7 @@
 //!   is simply an observation gap (REQ-WSL-05).
 
 use std::io;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
@@ -145,8 +146,131 @@ fn run_deadline(
     ))
 }
 
-fn exe_name() -> String {
-    std::env::var("RES_WINDOWS_EXE").unwrap_or_else(|_| "res.exe".to_string())
+/// Windows `System32` directories reachable through drvfs, discovered
+/// under `/mnt/<drive>` so non-`C:` boot drives are covered (Issue #122).
+/// These exist whenever WSL interop is enabled, independent of the PATH
+/// snapshot baked into scheduler launchers.
+pub(crate) fn system32_dirs() -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    if let Ok(entries) = std::fs::read_dir("/mnt") {
+        for entry in entries.flatten() {
+            let p = entry.path().join("Windows").join("System32");
+            if p.is_dir() {
+                out.push(p);
+            }
+        }
+    }
+    out
+}
+
+fn system32_candidates(name: &str) -> Vec<String> {
+    system32_dirs()
+        .iter()
+        .map(|d| d.join(name))
+        .filter(|p| p.is_file())
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect()
+}
+
+/// First `name` found under the given PATH directories.
+fn lookup_in_path_dirs(dirs: &[PathBuf], name: &str) -> Option<String> {
+    dirs.iter()
+        .map(|d| d.join(name))
+        .find(|p| p.is_file())
+        .map(|p| p.to_string_lossy().into_owned())
+}
+
+/// Convert a drive-letter Windows path (`D:\dir\tool.exe`) into its
+/// drvfs form (`/mnt/d/dir/tool.exe`). Returns `None` for UNC paths or
+/// anything not drive-letter rooted.
+fn windows_path_to_wsl(path: &str) -> Option<String> {
+    let mut chars = path.chars();
+    let drive = chars.next()?;
+    if !drive.is_ascii_alphabetic() || chars.next()? != ':' {
+        return None;
+    }
+    let rest = chars.as_str().trim_start_matches(['\\', '/']);
+    if rest.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "/mnt/{}/{}",
+        drive.to_ascii_lowercase(),
+        rest.replace('\\', "/")
+    ))
+}
+
+/// Ordered local candidates for a Windows interop tool: explicit env
+/// override (`RES_WINDOWS_EXE`, `res.exe` only) -> bare `name` (PATH
+/// resolved at exec time) -> PATH directory scan -> well-known
+/// System32. `where.exe` on the Windows PATH is tried lazily by
+/// `run_windows_tool` only when all of these fail to spawn.
+fn interop_candidates(name: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    if name == "res.exe"
+        && let Ok(v) = std::env::var("RES_WINDOWS_EXE")
+        && !v.trim().is_empty()
+    {
+        out.push(v);
+    }
+    out.push(name.to_string());
+    if let Some(paths) = std::env::var_os("PATH") {
+        let dirs: Vec<PathBuf> = std::env::split_paths(&paths).collect();
+        if let Some(p) = lookup_in_path_dirs(&dirs, name)
+            && !out.contains(&p)
+        {
+            out.push(p);
+        }
+    }
+    for p in system32_candidates(name) {
+        if !out.contains(&p) {
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// Run a Windows interop tool with `args` under the collect deadline,
+/// trying each resolution candidate until one spawns (Issue #122). A
+/// candidate that spawns but fails or times out is authoritative — the
+/// remaining candidates are only for spawn-level `ENOENT`-class
+/// failures. When local resolution fails entirely, `where.exe` on the
+/// Windows PATH is consulted so installs whose directory never reached
+/// the WSL PATH snapshot still resolve.
+fn run_windows_tool(name: &str, args: &[&str]) -> io::Result<(Option<i32>, String, String, bool)> {
+    let mut last_err: Option<io::Error> = None;
+    for prog in interop_candidates(name) {
+        match run_deadline(&prog, args, HOST_COLLECT_TIMEOUT) {
+            Ok(r) => return Ok(r),
+            Err(e) => last_err = Some(e),
+        }
+    }
+    for where_exe in system32_candidates("where.exe") {
+        let found = run_deadline(&where_exe, &[name], HOST_COLLECT_TIMEOUT)
+            .ok()
+            .filter(|(code, _, _, timed_out)| *code == Some(0) && !*timed_out)
+            .map(|(_, stdout, _, _)| stdout);
+        let Some(stdout) = found else { continue };
+        for line in stdout.lines() {
+            let p = line.trim();
+            let Some(wsl) = windows_path_to_wsl(p) else {
+                continue;
+            };
+            if !Path::new(&wsl).is_file() {
+                continue;
+            }
+            match run_deadline(&wsl, args, HOST_COLLECT_TIMEOUT) {
+                Ok(r) => return Ok(r),
+                Err(e) => last_err = Some(e),
+            }
+        }
+    }
+    Err(last_err.unwrap_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("{name} not found via PATH, System32, or where.exe"),
+        )
+    }))
 }
 
 /// Parse `res.exe disk --json` stdout into Windows volumes.
@@ -258,14 +382,13 @@ fn own_uid() -> u32 {
 /// Resolve the VHDX base path for this WSL distro via `reg.exe`.
 fn vhdx_base_path() -> Result<String, String> {
     let distro = std::env::var("WSL_DISTRO_NAME").ok();
-    let (code, stdout, stderr, timed_out) = run_deadline(
+    let (code, stdout, stderr, timed_out) = run_windows_tool(
         "reg.exe",
         &[
             "query",
             r"HKCU\Software\Microsoft\Windows\CurrentVersion\Lxss",
             "/s",
         ],
-        HOST_COLLECT_TIMEOUT,
     )
     .map_err(|e| format!("reg.exe failed: {e}"))?;
     if timed_out {
@@ -315,20 +438,18 @@ pub fn query_host_capacity() -> HostCapacity {
     if !crate::paths::is_wsl() {
         return HostCapacity::NotApplicable;
     }
-    let exe = exe_name();
-    let (code, stdout, stderr, timed_out) =
-        match run_deadline(&exe, &["disk", "--json"], HOST_COLLECT_TIMEOUT) {
-            Ok(r) => r,
-            Err(e) => {
-                return HostCapacity::Unavailable {
-                    reason: format!("{exe} not runnable: {e}"),
-                };
-            }
-        };
+    let (code, stdout, stderr, timed_out) = match run_windows_tool("res.exe", &["disk", "--json"]) {
+        Ok(r) => r,
+        Err(e) => {
+            return HostCapacity::Unavailable {
+                reason: format!("res.exe not runnable: {e}"),
+            };
+        }
+    };
     if timed_out {
         return HostCapacity::Unavailable {
             reason: format!(
-                "{exe} timed out after {}ms",
+                "res.exe timed out after {}ms",
                 HOST_COLLECT_TIMEOUT.as_millis()
             ),
         };
@@ -336,7 +457,7 @@ pub fn query_host_capacity() -> HostCapacity {
     if code != Some(0) {
         return HostCapacity::Unavailable {
             reason: format!(
-                "{exe} exited {:?}: {}",
+                "res.exe exited {:?}: {}",
                 code,
                 stderr.trim().chars().take(120).collect::<String>()
             ),
@@ -344,7 +465,7 @@ pub fn query_host_capacity() -> HostCapacity {
     }
     let Some(volumes) = parse_disk_json(&stdout) else {
         return HostCapacity::Unavailable {
-            reason: format!("{exe} returned unparseable output"),
+            reason: "res.exe returned unparseable output".to_string(),
         };
     };
 
@@ -517,6 +638,36 @@ HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Lxss\\{b}
         let v: VhdxCorrelation = serde_json::from_str(&e.vhdx_json).unwrap();
         assert!(v.correlated);
         assert_eq!(v.backing_mount_point.as_deref(), Some("C:\\"));
+    }
+
+    #[test]
+    fn windows_path_to_wsl_converts_drive_paths() {
+        assert_eq!(
+            windows_path_to_wsl(r"C:\Users\me\.cargo\bin\res.exe"),
+            Some("/mnt/c/Users/me/.cargo/bin/res.exe".to_string())
+        );
+        assert_eq!(
+            windows_path_to_wsl("D:/tools/res.exe"),
+            Some("/mnt/d/tools/res.exe".to_string())
+        );
+        assert_eq!(windows_path_to_wsl(r"\\wsl$\Ubuntu\x"), None);
+        assert_eq!(windows_path_to_wsl("relative\\path.exe"), None);
+        assert_eq!(windows_path_to_wsl("C:"), None);
+    }
+
+    #[test]
+    fn lookup_in_path_dirs_finds_executable_file() {
+        let dir = std::env::temp_dir().join(format!("res-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("fake-tool.exe");
+        std::fs::write(&exe, b"x").unwrap();
+        let dirs = vec![dir.clone(), PathBuf::from("/nonexistent-res-dir")];
+        assert_eq!(
+            lookup_in_path_dirs(&dirs, "fake-tool.exe").as_deref(),
+            Some(exe.to_string_lossy().as_ref())
+        );
+        assert!(lookup_in_path_dirs(&dirs, "missing.exe").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
