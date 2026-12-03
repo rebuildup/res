@@ -1,6 +1,6 @@
 [package]
 name = "device-resource-utility"
-version = "0.1.11"
+version = "0.1.12"
 edition = "2024"
 rust-version = "1.89"
 license = "MIT"
@@ -53,3 +53,19 @@ windows-sys = { version = "0.61", features = [
 libc = "0.2"
 
 [workspace]
+
+# Reduce dev-build artifact size across parallel worktrees (res#94):
+# dependencies emit no debug info and workspace members keep line tables
+# only. Full debugger sessions opt in via `cargo build --profile debugging`.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.debugging]
+inherits = "dev"
+debug = true
+
+[profile.debugging.package."*"]
+debug = true
