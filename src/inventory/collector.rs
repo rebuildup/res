@@ -222,6 +222,46 @@ fn batch_for(
     }
 }
 
+/// Entry budget share for each scanned root.
+///
+/// The shared budget is split so that every scanned root keeps a share: the
+/// early roots may take up to the per-root cap, but only while the roots
+/// after them still fit in the budget. The total never exceeds
+/// `MAX_ENTRIES_TOTAL` and no root exceeds `TOP_PER_ROOT` (REQ-INV-02).
+fn fair_entry_quotas(roots: usize) -> Vec<usize> {
+    let budget = crate::inventory::MAX_ENTRIES_TOTAL;
+    let per_root = crate::inventory::TOP_PER_ROOT;
+    if roots == 0 {
+        return Vec::new();
+    }
+    let mut quotas = Vec::with_capacity(roots);
+    if roots > budget {
+        // More roots than the budget can cover: every root keeps one entry
+        // until the budget is used up.
+        let mut allocated = 0usize;
+        for _ in 0..roots {
+            let quota = usize::from(allocated < budget);
+            quotas.push(quota);
+            allocated += quota;
+        }
+        return quotas;
+    }
+    // Smallest share that every scanned root keeps.
+    let min_share = (budget / roots).clamp(1, per_root);
+    let mut allocated = 0usize;
+    for index in 0..roots {
+        let roots_after = roots - index - 1;
+        let reserve_after = min_share * roots_after;
+        let quota = budget
+            .saturating_sub(allocated)
+            .saturating_sub(reserve_after)
+            .min(per_root);
+        quotas.push(quota);
+        allocated += quota;
+    }
+    quotas
+}
+
 /// `Collector::observe` implementation for the `inventory` category.
 pub fn observe_inventory(
     ctx: &ObserveContext<'_>,
@@ -263,7 +303,6 @@ fn observe_inventory_with(
     }
 
     let mut batches = Vec::new();
-    let mut remaining = crate::inventory::MAX_ENTRIES_TOTAL;
 
     // Pre-compute each root's plan so the shared run deadline can be
     // fairly divided across the roots that will actually be scanned.
@@ -300,6 +339,20 @@ fn observe_inventory_with(
     let total_scans = plans.iter().filter(|p| matches!(p, RootPlan::Scan)).count();
     let mut scans_started = 0usize;
 
+    // Fair allocation of the shared entry budget across the roots that will
+    // be scanned. A first-come-first-served budget lets the early roots take
+    // everything: with fifteen configured roots the first ten consume the
+    // whole budget and the remaining roots are reported as
+    // `entry_budget_exhausted` without any observation, so the device looks
+    // unobserved where it is not. Every scanned root keeps a share of the
+    // budget (REQ-INV-02 caps stay unchanged: 50 per root, 500 in total).
+    let quotas = fair_entry_quotas(total_scans);
+    let mut quota_index = 0usize;
+    // Budget handed out so far and entries actually stored, so that the
+    // unused part of an earlier root's share can carry over to a later root.
+    let mut quota_granted = 0usize;
+    let mut stored_entries = 0usize;
+
     for ((path, _label), plan) in roots.iter().zip(plans.iter()) {
         // root_key is the expanded path: stable across runs and unique
         // per configured root (REQ-CFG-02 scope separation).
@@ -326,9 +379,12 @@ fn observe_inventory_with(
             RootPlan::Scan => {}
         }
 
-        // Global entry budget exhausted: record an honest partial batch
-        // without scanning (REQ-INV-02 storage caps).
-        if remaining == 0 {
+        // This root's share of the entry budget. The slot is consumed even
+        // when the share is empty, so that a later root is not read with the
+        // same (empty) share again.
+        let quota = quotas.get(quota_index).copied().unwrap_or(0);
+        quota_index += 1;
+        if quota == 0 {
             let mut samples = Vec::new();
             scan_samples(&mut samples, &root_key, None, 0, 0, finished);
             batches.push(batch_for(
@@ -342,6 +398,15 @@ fn observe_inventory_with(
             ));
             continue;
         }
+        // This root's share plus what the earlier roots left unused, within
+        // the per-root cap and the remaining run budget.
+        let leftover = quota_granted.saturating_sub(stored_entries);
+        let budget_left = crate::inventory::MAX_ENTRIES_TOTAL.saturating_sub(stored_entries);
+        let limit = quota
+            .saturating_add(leftover)
+            .min(crate::inventory::TOP_PER_ROOT)
+            .min(budget_left);
+        quota_granted += quota;
 
         // Past the shared deadline: no further IO, honest partial record.
         if Instant::now() >= ctx.deadline {
@@ -386,9 +451,8 @@ fn observe_inventory_with(
                 ));
             }
             Ok(scan_out) => {
-                let limit = crate::inventory::TOP_PER_ROOT.min(remaining);
                 let (entries, omitted) = select_entries(&scan_out, &root_key, limit);
-                remaining = remaining.saturating_sub(entries.len());
+                stored_entries += entries.len();
 
                 let mut samples = Vec::new();
                 scan_samples(
@@ -522,6 +586,124 @@ mod tests {
                 .any(|s| s.metric == "inventory.scan.complete" && s.value == Some(1.0))
         );
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn every_configured_root_keeps_a_share_of_the_entry_budget() {
+        // Twelve roots at the per-root cap need 600 entries while the run
+        // budget is 500. A first-come-first-served budget would leave the
+        // last roots without any observation.
+        let mut roots = Vec::new();
+        let mut dirs = Vec::new();
+        for _ in 0..12 {
+            let dir = tmpdir();
+            let artifact = dir.join("target");
+            std::fs::create_dir_all(&artifact).unwrap();
+            std::fs::write(artifact.join("big.bin"), vec![0u8; 8192]).unwrap();
+            dirs.push(dir.clone());
+            roots.push(InventoryRoot {
+                path: dir,
+                label: None,
+            });
+        }
+        let cfg = cfg_with_roots(roots);
+        let ctx = ctx_for(&cfg, 60);
+        let batches = observe_inventory(&ctx, &db()).unwrap();
+        assert_eq!(batches.len(), 12);
+        let mut total = 0usize;
+        for (batch, dir) in batches.iter().zip(dirs.iter()) {
+            assert_eq!(batch.observation.scope_key, dir.to_string_lossy().as_ref());
+            assert!(
+                !batch.inventory.is_empty(),
+                "root {} was left without any observation",
+                dir.display()
+            );
+            total += batch.inventory.len();
+        }
+        assert!(
+            total <= crate::inventory::MAX_ENTRIES_TOTAL,
+            "stored {total} entries, above the run budget"
+        );
+        for dir in dirs {
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+
+    #[test]
+    fn unused_budget_from_earlier_roots_carries_to_later_roots() {
+        // Eleven roots with a single candidate each leave most of their
+        // share unused. The last root holds more candidates than its own
+        // share and must be able to use what the earlier roots left.
+        let mut roots = Vec::new();
+        let mut dirs = Vec::new();
+        for _ in 0..11 {
+            let dir = tmpdir();
+            let artifact = dir.join("target");
+            std::fs::create_dir_all(&artifact).unwrap();
+            std::fs::write(artifact.join("big.bin"), vec![0u8; 8192]).unwrap();
+            dirs.push(dir.clone());
+            roots.push(InventoryRoot {
+                path: dir,
+                label: None,
+            });
+        }
+        let big = tmpdir();
+        for index in 0..60 {
+            let pkg = big.join(format!("pkg{index}"));
+            std::fs::create_dir_all(&pkg).unwrap();
+            std::fs::write(pkg.join("big.bin"), vec![0u8; 8192]).unwrap();
+        }
+        dirs.push(big.clone());
+        roots.push(InventoryRoot {
+            path: big.clone(),
+            label: None,
+        });
+
+        let cfg = cfg_with_roots(roots);
+        let ctx = ctx_for(&cfg, 120);
+        let batches = observe_inventory(&ctx, &db()).unwrap();
+        let last = batches
+            .iter()
+            .find(|b| b.observation.scope_key == big.to_string_lossy().as_ref())
+            .expect("batch for the last root");
+        assert_eq!(
+            last.inventory.len(),
+            crate::inventory::TOP_PER_ROOT,
+            "the last root must use the budget the earlier roots left unused"
+        );
+        for dir in dirs {
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+
+    #[test]
+    fn entry_quotas_stay_within_the_run_budget_even_beyond_it() {
+        // More roots than the budget can cover: the surplus roots get no
+        // share, and the shares that exist never exceed the budget.
+        let quotas = fair_entry_quotas(600);
+        assert_eq!(quotas.len(), 600);
+        assert_eq!(
+            quotas[0], 1,
+            "a root inside the budget keeps at least one entry"
+        );
+
+        assert!(quotas.iter().all(|q| *q <= crate::inventory::TOP_PER_ROOT));
+        assert!(
+            quotas.iter().sum::<usize>() <= crate::inventory::MAX_ENTRIES_TOTAL,
+            "the shares must stay within the run budget"
+        );
+        // Each root owns its own slot: the roots that fit in the budget keep
+        // one entry each, the surplus roots keep none.
+        assert!(
+            quotas[..crate::inventory::MAX_ENTRIES_TOTAL]
+                .iter()
+                .all(|q| *q > 0)
+        );
+        assert!(
+            quotas[crate::inventory::MAX_ENTRIES_TOTAL..]
+                .iter()
+                .all(|q| *q == 0)
+        );
     }
 
     #[test]
