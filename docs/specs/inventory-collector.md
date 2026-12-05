@@ -23,7 +23,10 @@ row equals that scope.
   `COLLECTION_FAILED`.
 - Per-root storage caps (REQ-INV-02): top 50 entries by apparent size;
   500 entries total across all roots per run (`MAX_ENTRIES_TOTAL`).
-  Roots beyond the budget get a `partial` batch
+  The run budget is shared fairly across the scanned roots: the early roots
+  may take up to the per-root cap only while the roots after them still fit
+  in the budget, so one wide root cannot starve the later ones. Roots
+  without a share left get a `partial` batch
   (`entry_budget_exhausted`) without scanning.
 - `res disk` shows top 10 entries per root by default (`--top N`).
 
