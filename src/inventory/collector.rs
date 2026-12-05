@@ -398,6 +398,15 @@ fn observe_inventory_with(
             ));
             continue;
         }
+        // This root's share plus what the earlier roots left unused, within
+        // the per-root cap and the remaining run budget.
+        let leftover = quota_granted.saturating_sub(stored_entries);
+        let budget_left = crate::inventory::MAX_ENTRIES_TOTAL.saturating_sub(stored_entries);
+        let limit = quota
+            .saturating_add(leftover)
+            .min(crate::inventory::TOP_PER_ROOT)
+            .min(budget_left);
+        quota_granted += quota;
 
         // Past the shared deadline: no further IO, honest partial record.
         if Instant::now() >= ctx.deadline {
@@ -442,18 +451,8 @@ fn observe_inventory_with(
                 ));
             }
             Ok(scan_out) => {
-                // This root's share plus what earlier roots left unused,
-                // within the per-root cap and the remaining run budget.
-                let leftover = quota_granted.saturating_sub(stored_entries);
-                let budget_left =
-                    crate::inventory::MAX_ENTRIES_TOTAL.saturating_sub(stored_entries);
-                let limit = quota
-                    .saturating_add(leftover)
-                    .min(crate::inventory::TOP_PER_ROOT)
-                    .min(budget_left);
                 let (entries, omitted) = select_entries(&scan_out, &root_key, limit);
                 stored_entries += entries.len();
-                quota_granted += quota;
 
                 let mut samples = Vec::new();
                 scan_samples(
