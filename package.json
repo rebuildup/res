@@ -1,6 +1,6 @@
 {
   "name": "device-resource-utility",
-  "version": "0.1.12",
+  "version": "0.1.13",
   "description": "Device Resource Utility (res): local-first device resource measurement CLI and agent plugins.",
   "license": "MIT",
   "keywords": [
